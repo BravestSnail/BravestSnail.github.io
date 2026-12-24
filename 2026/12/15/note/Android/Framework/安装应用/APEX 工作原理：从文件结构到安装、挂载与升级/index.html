@@ -1,0 +1,887 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>APEX 工作原理：从文件结构到安装、挂载与升级 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="适用对象：具备 Android 应用或系统开发基础，希望理解 APEX 更新机制的工程师。实现范围：Android 15、支持原生可更新 APEX 的设备；安全前提为 user 版本、SELinux Enforcing、启动信任链正常。核对日期：2026-12-03。 本文沿一个配置模块的生命周期展开：构建服务器生成 .apex，设备接收安装，重启后建立只读挂载，消费者读取新版本。最后将这条原生链">
+<meta property="og:type" content="article">
+<meta property="og:title" content="APEX 工作原理：从文件结构到安装、挂载与升级">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="适用对象：具备 Android 应用或系统开发基础，希望理解 APEX 更新机制的工程师。实现范围：Android 15、支持原生可更新 APEX 的设备；安全前提为 user 版本、SELinux Enforcing、启动信任链正常。核对日期：2026-12-03。 本文沿一个配置模块的生命周期展开：构建服务器生成 .apex，设备接收安装，重启后建立只读挂载，消费者读取新版本。最后将这条原生链">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-12-15T04:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.041Z">
+<meta property="article:author" content="BravestSnail">
+<meta property="article:tag" content="AOSP">
+<meta property="article:tag" content="APEX">
+<meta property="article:tag" content="Android">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "APEX 工作原理：从文件结构到安装、挂载与升级",
+  "url": "https://bravestsnail.github.io/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-12-15T04:00:00.000Z",
+  "dateModified": "2026-12-24T07:24:41.041Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'APEX 工作原理：从文件结构到安装、挂载与升级',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">APEX 工作原理：从文件结构到安装、挂载与升级</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">APEX 工作原理：从文件结构到安装、挂载与升级</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-15T04:00:00.000Z" title="发表于 2026-12-15 12:00:00">2026-12-15</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.041Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/">note</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/">Android</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/">Framework</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/">安装应用</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><p>适用对象：具备 Android 应用或系统开发基础，希望理解 APEX 更新机制的工程师。实现范围：Android 15、支持原生可更新 APEX 的设备；安全前提为 user 版本、SELinux Enforcing、启动信任链正常。核对日期：2026-12-03。</p>
+<p>本文沿一个配置模块的生命周期展开：构建服务器生成 .apex，设备接收安装，重启后建立只读挂载，消费者读取新版本。最后将这条原生链路与我们正在使用的客户配置 bind 发布方案对应起来。文中的 v1、v2 为讲解用的简化版本，不是实际发布号。</p>
+<blockquote>
+<p>💡 **先记住三个区别：**APEX 文件是「装着文件系统镜像的安装容器」；安装 ready 只代表已准备好下次启动应用；挂载到 &#x2F;apex 不等于自动覆盖 &#x2F;vendor&#x2F;etc 或 &#x2F;system&#x2F;etc。</p>
+</blockquote>
+<h1 id="为什么-Android-需要-APEX"><a href="#为什么-Android-需要-APEX" class="headerlink" title="为什么 Android 需要 APEX"></a>为什么 Android 需要 APEX</h1><p>普通 APK 的安装和运行围绕应用模型设计。系统底层模块却可能包含 native 库、可执行程序、运行时或需要在 PackageManager 启动前可用的数据。把这些内容放进 APK 并不等于解决早期启动、完整性保护以及整组版本切换的问题。</p>
+<p>APEX 将一个模块做成独立的只读文件系统镜像，由较早启动的原生服务 apexd 验证和挂载。PackageManager 继续承担安装入口及包级管理，因此可以复用既有安装基础设施，而不必把模块更新等同于整机分区升级。<a target="_blank" rel="noopener" href="https://source.android.com/docs/core/ota/apex">参考：AOSP APEX 设计说明</a>。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>普通 APK</th>
+<th>普通可更新 APEX</th>
+<th>整机 &#x2F; 分区 OTA</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>更新单元</td>
+<td>应用包</td>
+<td>预装系统模块</td>
+<td>系统分区及其配套镜像</td>
+</tr>
+<tr>
+<td>典型内容</td>
+<td>代码、资源、应用组件</td>
+<td>库、服务、运行时、配置和数据文件</td>
+<td>内核、系统、vendor、策略等固件内容</td>
+</tr>
+<tr>
+<td>生效方式</td>
+<td>应用生命周期配合新包加载</td>
+<td>通常 staged 安装后重启激活</td>
+<td>更新分区，重启进入新系统</td>
+</tr>
+<tr>
+<td>是否改写工厂分区文件</td>
+<td>更新通常落在 &#x2F;data</td>
+<td>不改写；&#x2F;data 更新包在运行视图中替代工厂模块</td>
+<td>按 OTA 机制更新分区内容</td>
+</tr>
+</tbody></table>
+<p>APEX 不是任意系统文件的通用替换器。一个文件能否随模块安全更新，还取决于消费者的加载方式、接口兼容性、启动时序和 SELinux 策略。</p>
+<h1 id="拆开一个-apex-文件"><a href="#拆开一个-apex-文件" class="headerlink" title="拆开一个 .apex 文件"></a>拆开一个 .apex 文件</h1><p>**图 1　普通 image APEX 的逻辑组成。**外层是安装系统可以识别的 ZIP &#x2F; APK 兼容容器；内层是可以作为块设备挂载的文件系统镜像。图中的目录只是示例，一个纯配置 APEX 不需要包含 bin 或 lib64。</p>
+<h2 id="每一部分由谁读取"><a href="#每一部分由谁读取" class="headerlink" title="每一部分由谁读取"></a>每一部分由谁读取</h2><table>
+<thead>
+<tr>
+<th>组成</th>
+<th>作用及容易混淆的地方</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>AndroidManifest.xml</td>
+<td>由 APK 工具链生成二进制 XML，供包管理链读取包名、versionCode、SDK 条件等。不是 Android 应用功能清单的完整使用场景。</td>
+</tr>
+<tr>
+<td>apex_manifest.pb</td>
+<td>APEX 原生 protobuf 清单，包含 name、version、noCode、库依赖等。模块名决定 &#x2F;apex 下的名字。Android 15 构建器会将它同时放在容器和镜像内。</td>
+</tr>
+<tr>
+<td>apex_payload.img</td>
+<td>承载实际文件、文件系统元数据，以及 AVB 相关元数据。不是整机 OTA 中的 payload.bin，也不是把 vendor.img 原样塞进去。</td>
+</tr>
+<tr>
+<td>apex_pubkey</td>
+<td>payload 的 AVB 公钥。它是包内数据，不是「只要自带公钥就可信」的自我授权。</td>
+</tr>
+<tr>
+<td>APK Signing Block</td>
+<td>容器级签名结构。不能把它理解成一定存在一个名为 signature 的普通 ZIP 条目。</td>
+</tr>
+<tr>
+<td>可选附加条目</td>
+<td>例如 apex_manifest.json、apex_build_info.pb 等；是否出现取决于构建选项。Android 15 的原生清单以 .pb 为准，不能只按旧文档里的 JSON 示例理解。</td>
+</tr>
+</tbody></table>
+<p>APEX 模块名与 PackageManager 看到的 APK 包名属于不同字段，构建中常常相同，但并非概念上必须相等。版本字段也分属各自清单，构建链必须保证其满足平台校验要求。[参考：ApexManifest 定义](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;proto&#x2F;apex_manifest.proto)。</p>
+<h2 id="为什么不直接压缩后解压"><a href="#为什么不直接压缩后解压" class="headerlink" title="为什么不直接压缩后解压"></a>为什么不直接压缩后解压</h2><p>普通 image APEX 中的 payload 镜像以不压缩方式存放，并对齐到适合映射的边界。apexd 可以直接使用容器内镜像的偏移和长度建立 loop 设备，避免为了运行模块再把每个文件解压到一个可写目录。</p>
+<p>当前 Android 15 源码的 apexer 支持 ext4、f2fs、erofs，默认是 ext4；实际格式由构建参数和设备能力决定。**文件系统类型与只读挂载是两个问题：**即使底层格式支持写，原生 APEX 激活也以只读方式挂载。[参考：apexer 的镜像生成与容器封装实现](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexer&#x2F;apexer.py)。</p>
+<p>.capex 是另一种形式，主要用于压缩工厂 APEX 以节省只读分区空间，内部包含被压缩的 original_apex。apexd 需要先解压并验证，再挂载可用的 APEX；它不是「直接挂载压缩 ZIP」。flattened APEX 则是构建时展开的目录形式，不属于本文的标准可更新 .apex 主流程。</p>
+<h1 id="构建、签名和信任链"><a href="#构建、签名和信任链" class="headerlink" title="构建、签名和信任链"></a>构建、签名和信任链</h1><h2 id="构建服务器完成哪些工作"><a href="#构建服务器完成哪些工作" class="headerlink" title="构建服务器完成哪些工作"></a>构建服务器完成哪些工作</h2><ol>
+<li>收集模块文件，确定模块名、版本以及 SDK、依赖等条件，并准备文件属主、权限和 SELinux 标签。</li>
+<li>apexer 生成 payload 文件系统镜像，将原生清单放入镜像，并用 AVB 工具生成 &#x2F; 签署相关元数据。</li>
+<li>封装 AndroidManifest.xml、原生清单、公钥和 payload 镜像，完成容器签名。</li>
+<li>校验产物的签名、版本及内容后，交给工厂固件集成或更新分发。下载到设备只是传输完成，尚不代表安装完成。</li>
+</ol>
+<p>Soong 的 apex 模块可以组织这条流水线；独立构建器也可以调用配套 host 工具。两者都必须遵守同一包格式和设备信任约束，不能因为在 Android 完整源码树外构建，就省去其中一层签名。</p>
+<p>**图 2　容器身份校验与 payload 完整性保护。**容器签名让包管理链判断更新身份是否兼容；payload AVB 签名让 apexd 建立可信的镜像根摘要，内核据此验证块数据。工厂包已经处在受保护分区时，运行期块校验层级会与 &#x2F;data 更新包不同，见挂载章节。</p>
+<h2 id="两层签名不是重复做同一件事"><a href="#两层签名不是重复做同一件事" class="headerlink" title="两层签名不是重复做同一件事"></a>两层签名不是重复做同一件事</h2><p>**外层：**整个 APEX 使用 APK 签名机制，安装链检查其签名及与现有包身份的兼容性。**内层：**AVB 验证的是 payload 的签名元数据；签名绑定的根摘要用于建立 dm-verity 校验关系。dm-verity 不是每次读取都做一次非对称验签，而是根据已经认可的根摘要校验哈希树和数据块。</p>
+<p>这两种签名有各自的格式、工具和身份材料，不应混称为「平台签名」。产品可以复用已有受控签名基础设施，但工厂 APEX 与更新 APEX 必须满足同一模块的身份校验要求；不能临时换一套 payload 密钥，也不能只对 ZIP 做容器签名。不要把私钥放进 APEX 或发布索引。</p>
+<p>普通物理设备的原生可更新链路以预装模块为信任基线。Android 15 的 ApexFileRepository 为模块取得预装版本的 payload 公钥，apexd 用该认可身份验证更新包；更新包里自带一把公钥并不能建立新的信任关系。具体签名轮换能力必须按对应平台机制处理，不能靠替换文件名实现。[参考：GetPublicKey 与更新候选检查](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apex_file_repository.cpp)。</p>
+<p>只读挂载、AVB 和 SELinux 各管一层：只读防止通过挂载视图写入，完整性校验发现内容篡改，SELinux 决定哪个域能够访问哪些对象。这几层不能相互替代。</p>
+<h1 id="安装：先验证和暂存，不立即替换运行中的模块"><a href="#安装：先验证和暂存，不立即替换运行中的模块" class="headerlink" title="安装：先验证和暂存，不立即替换运行中的模块"></a>安装：先验证和暂存，不立即替换运行中的模块</h1><h2 id="参与者与落盘位置"><a href="#参与者与落盘位置" class="headerlink" title="参与者与落盘位置"></a>参与者与落盘位置</h2><table>
+<thead>
+<tr>
+<th>对象</th>
+<th>主要职责 &#x2F; 含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>受信安装方、PackageInstaller &#x2F; PackageManager</td>
+<td>创建安装会话、校验安装权限和包身份、提交 staged 安装并向调用方反馈结果。不是任意普通应用都能安装 APEX。</td>
+</tr>
+<tr>
+<td>PackageSessionVerifier &#x2F; StagingManager</td>
+<td>协调重启前检查、会话 ready、重启后的恢复执行，以及与 checkpoint、回滚服务的配合。</td>
+</tr>
+<tr>
+<td>apexd</td>
+<td>原生模块验证、会话状态管理、激活、挂载与恢复；通过 apexservice 与 framework 交互。</td>
+</tr>
+<tr>
+<td>&#x2F;system&#x2F;apex、&#x2F;system_ext&#x2F;apex、&#x2F;product&#x2F;apex、&#x2F;vendor&#x2F;apex</td>
+<td>本次 Android 15 源码列出的内置模块扫描目录。预装分区属于模块的工厂来源，不是运行时统一读取入口。</td>
+</tr>
+<tr>
+<td>&#x2F;data&#x2F;app-staging、&#x2F;data&#x2F;apex&#x2F;sessions</td>
+<td>分别承载阶段性安装资源和原生会话状态。目录内容受系统管理，不应手动复制文件代替安装协议。</td>
+</tr>
+<tr>
+<td>&#x2F;data&#x2F;apex&#x2F;active</td>
+<td>参与激活的更新 APEX 文件位置之一。文件在此存在不等于当前进程看到的活跃版本。</td>
+</tr>
+<tr>
+<td>&#x2F;apex&#x2F;模块名@版本、&#x2F;apex&#x2F;模块名</td>
+<td>版本化只读挂载和普通模块的稳定入口；这是消费者访问模块内容的运行视图。</td>
+</tr>
+</tbody></table>
+<p>目录定义见 [apex_constants.h](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apex_constants.h)。以上为本文范围内的常规设备路径，不将虚拟机 block APEX 等特殊来源混入主流程。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" hidden>sequenceDiagram
+    autonumber
+    actor U as 受信安装方 &#x2F; adb
+    participant P as PackageInstaller &#x2F; PM
+    participant V as PackageSessionVerifier
+    participant A as apexd
+    participant D as staging 与会话存储
+    U-&gt;&gt;P: 提交 staged APEX 安装
+    P-&gt;&gt;P: 解析包、权限与容器签名等检查
+    P-&gt;&gt;V: 进入重启前验证
+    V-&gt;&gt;A: submitStagedSession(session)
+    A-&gt;&gt;A: 模块身份、AVB、临时挂载与完整性检查
+    A-&gt;&gt;D: 记录已验证会话
+    A--&gt;&gt;V: 返回模块信息 &#x2F; 具体错误
+    V-&gt;&gt;V: 准备 checkpoint（设备支持时）
+    V-&gt;&gt;P: setSessionReady()
+    V-&gt;&gt;A: markStagedSessionReady()
+    A-&gt;&gt;D: 持久化待下次启动应用状态
+    P--&gt;&gt;U: 会话 ready，可安排重启
+    Note over U,A: 当前进程仍使用旧版；ready 不等于新版已激活</pre></div>
+
+<p>**图 3　重启前的 staged 安装时序。**这是单 APEX 会话的逻辑主线，不展开所有异步回调。一个原子多包会话还可以包含多个 APEX &#x2F; APK 子会话，由 framework 协调；并不意味着多个模块可以各自随意切换。</p>
+<h2 id="安装链实际检查什么"><a href="#安装链实际检查什么" class="headerlink" title="安装链实际检查什么"></a>安装链实际检查什么</h2><ul>
+<li>包是否有效，安装方是否有权限且在产品允许范围内，容器签名和版本等是否满足更新规则。</li>
+<li>原生模块身份是否已被设备认可，payload 的 AVB 签名、结构和挂载后清单是否一致，相关兼容性条件是否满足。</li>
+<li>staged 验证可以临时挂载并读取 verity 设备，执行比普通启动验证更重的完整性检查。临时验证挂载不是对业务发布新版本。</li>
+<li>持久化会话状态，并在设备支持时准备文件系统 checkpoint，之后才把会话推进到可在下次启动应用的阶段。</li>
+</ul>
+<p>Android 15 的实现还特意先持久化 framework 的 ready，再通知 apexd 标记 staged ready，以降低两侧状态在突然重启时不一致的风险。原生侧状态与 PackageInstaller 对外的 ready &#x2F; applied &#x2F; failed 不是同一个枚举，不能直接按名字一一对应。[参考：verifyApex、endVerification、submitSessionToApexService](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/">https://android.googlesource.com/platform/frameworks/base/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;services&#x2F;core&#x2F;java&#x2F;com&#x2F;android&#x2F;server&#x2F;pm&#x2F;PackageSessionVerifier.java)。</p>
+<p>**最重要的时间边界：**收到安装成功或 ready 通知时，旧版仍可能正在运行。标准 staged 流程要在重启后完成激活；不能据此立刻通知业务「新配置已经生效」。Android 15 也存在受限制的 rebootless APEX 更新能力，需要模块声明和额外安全条件，本文客户配置方案不以它为前提。</p>
+<h1 id="启动：如何把一个包挂到-apex"><a href="#启动：如何把一个包挂到-apex" class="headerlink" title="启动：如何把一个包挂到 &#x2F;apex"></a>启动：如何把一个包挂到 &#x2F;apex</h1><h2 id="先选候选，再建立设备和挂载"><a href="#先选候选，再建立设备和挂载" class="headerlink" title="先选候选，再建立设备和挂载"></a>先选候选，再建立设备和挂载</h2><p>启动时，apexd 扫描内置模块与合格的 &#x2F;data 更新候选，处理待应用会话，并为每个模块选择需要激活的版本。普通非共享库模块的选择会比较工厂与 &#x2F;data 候选版本；相同版本时，当前实现优先选择 &#x2F;data 候选。这个比较发生在原生信任和候选约束之内，不是「把一个名字和大版本号放进目录就会生效」。</p>
+<p>随后按容器内 payload 的偏移建立 loop 设备，验证 AVB 信息，必要时建立 dm-verity 设备，再把文件系统只读挂到版本化目录。对于普通非共享库 APEX，apexd 再建立无版本号的 bind 挂载入口。[参考：SelectApexForActivation、MountPackageImpl、ActivatePackageImpl](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apexd.cpp)。</p>
+<p>**图 4　&#x2F;data 更新 APEX 的激活层次。**图中从上到下是设备和挂载的建立顺序。消费者从稳定目录发起 open，实际读到的是该版本镜像里的 inode 与数据块，既不是解压目录，也不是系统分区中被复制改写的文件。</p>
+<h2 id="工厂包为什么不一定再建一层-dm-verity"><a href="#工厂包为什么不一定再建一层-dm-verity" class="headerlink" title="工厂包为什么不一定再建一层 dm-verity"></a>工厂包为什么不一定再建一层 dm-verity</h2><p>内置 APEX 所在分区本身已经受到 verity 保护时，apexd 可以直接挂载其 loop 设备，避免重复增加块校验层；源码明确保留签名检查。来自 &#x2F;data 的更新 APEX，以及解压后落在 &#x2F;data 的工厂内容，需要相应的独立完整性保护。因而「每个 APEX 在任何状态下都一定有独立 dm 设备」并不准确。</p>
+<p>挂载标志包含只读、nodev 等；若模块声明 noCode，还会使用 noexec。noCode 表示该镜像不用于执行本机代码，不是把 JS、数据库或授权策略中的业务语义也自动判定为安全。[参考：MountPackageImpl 的挂载标志与镜像验证](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apexd.cpp#604)。</p>
+<h2 id="稳定路径和命名空间"><a href="#稳定路径和命名空间" class="headerlink" title="稳定路径和命名空间"></a>稳定路径和命名空间</h2><p>例如 v2 激活后，消费者使用 &#x2F;apex&#x2F;com.example.config&#x2F;etc&#x2F;props.json，而不把 @2 写死。&#x2F;apex&#x2F;com.example.config 是原生建立的 bind 挂载入口，不是要求业务跟踪版本的软链接。</p>
+<p>Android 还区分 bootstrap 与 default 挂载命名空间：早期进程需要先看到可用的工厂模块，较后启动的大多数服务与应用则使用默认命名空间的正常活跃视图。查到某个目录或某次 mount 输出时，必须同时问「这是哪个进程的命名空间」。仅在 adb shell 中看到路径，不足以证明所有消费者已经看到相同视图。[参考：SetupMountNamespaces](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/core/">https://android.googlesource.com/platform/system/core/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;init&#x2F;mount_namespace.cpp)。</p>
+<p>&#x2F;apex&#x2F;apex-info-list.xml 对外提供模块状态，可能同时记录工厂与更新条目。查询当前版本应选同一模块中 isActive&#x3D;true 的记录；不能只取第一条，也不能把 isFactory&#x3D;true 当成 isActive&#x3D;true。该列表是运行状态信息，不是独立的密码学认证。</p>
+<h1 id="升级：v1-到-v2-到底替换了什么"><a href="#升级：v1-到-v2-到底替换了什么" class="headerlink" title="升级：v1 到 v2 到底替换了什么"></a>升级：v1 到 v2 到底替换了什么</h1><div class="mermaid-wrap"><pre class="mermaid-src" hidden>sequenceDiagram
+    autonumber
+    participant F as 只读分区：工厂 v1
+    participant D as &#x2F;data：更新 v2
+    participant A as apexd &#x2F; 启动流程
+    participant M as &#x2F;apex&#x2F;模块名
+    participant C as 消费者
+    Note over F,C: 第一次正常启动
+    F-&gt;&gt;A: 提供已预装模块和信任基线
+    A-&gt;&gt;M: 激活 v1，建立稳定入口
+    C-&gt;&gt;M: 读取 v1 内容
+    Note over F,C: v2 已通过 staged 验证，但尚未重启
+    D--&gt;&gt;A: 持久化 ready 会话
+    C-&gt;&gt;M: 仍读取 v1
+    Note over F,C: 重启：处理会话并重新建立挂载
+    A-&gt;&gt;D: 验证并准备 v2 激活候选
+    A-&gt;&gt;M: 挂载 v2，稳定入口对应 v2
+    C-&gt;&gt;M: 新进程读取 v2
+    Note over F,D: 工厂 v1 保留不变
+    Note over A,C: 系统确认会话成功；具体时点取决于 checkpoint 等条件</pre></div>
+
+<p>**图 5　工厂版本、更新文件和稳定入口的关系。**这里的版本切换发生在重启激活过程中，不是系统运行时对所有文件描述符进行热替换。</p>
+<ol>
+<li>**只有工厂 v1：**系统从只读分区激活 v1，消费者通过稳定入口读取。</li>
+<li>**接收更新 v2：**下载、校验、会话 ready，但本次启动的消费者仍然使用 v1。</li>
+<li>**重启应用会话：**apexd 处理候选，建立 v2 的只读挂载和稳定入口；后续启动的消费者读取 v2。</li>
+<li>**系统确认成功：**framework 继续完成会话、APK 子会话和必要的快照协调。支持 checkpoint 时，APEX session 成功确认通常与 boot-completed 协调；不支持时有不同的确认时点。</li>
+</ol>
+<p>因此应分别记录「上传成功」「安装会话 ready」「原生模块已激活」「扩展配置已发布」「业务已读取」五个状态。任何一个都不能代替另一个。特别是 module active 不代表某个配置已经被业务重新解析或应用。[参考：resumeSession 与启动后会话恢复](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/">https://android.googlesource.com/platform/frameworks/base/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;services&#x2F;core&#x2F;java&#x2F;com&#x2F;android&#x2F;server&#x2F;pm&#x2F;StagingManager.java)。</p>
+<p>更新不会把 v2 内容写回工厂 APEX，也不会修补 vendor 分区的文件系统块。以后整机 OTA 若带入更高的工厂模块版本，原生选择规则还可能转而使用新的工厂版本。版本规划必须同时考虑独立模块更新和整机升级，不能只按单次 Jenkins 任务是否递增来判断。</p>
+<p>APEX 包本身是一个完整模块镜像。分发系统可以另行设计增量下载，但这不是 APEX 安装协议自动提供的文件级合并能力。若把大模型、视频和很多配置放在一个 APEX 内，少量文件变化也可能带来较大的更新包及暂存空间占用，需要在模块划分时权衡。</p>
+<h1 id="异常恢复和业务回退不是同一件事"><a href="#异常恢复和业务回退不是同一件事" class="headerlink" title="异常恢复和业务回退不是同一件事"></a>异常恢复和业务回退不是同一件事</h1><table>
+<thead>
+<tr>
+<th>失败发生在哪一层</th>
+<th>系统能够做什么</th>
+<th>不能据此承诺什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>下载中断 &#x2F; 传输损坏</td>
+<td>下载器处理传输；不完整或无效包不能作为合法安装产物。</td>
+<td>APEX 不代替下载器提供网络重试和发布调度。</td>
+</tr>
+<tr>
+<td>安装验证失败</td>
+<td>拒绝会话，不推进新包正常激活；保留当前使用版本。</td>
+<td>不能把 ready 之前的失败当成更新已生效后又回退。</td>
+</tr>
+<tr>
+<td>启动激活或未完成会话失败</td>
+<td>apexd &#x2F; StagingManager 按会话状态、备份与设备 checkpoint 能力协调恢复，必要时重启；特定激活失败路径可尝试工厂候选。</td>
+<td>不保证任意故障都静默恢复到恰好上一版，也不保证无需重启。</td>
+</tr>
+<tr>
+<td>激活后发现系统健康问题</td>
+<td>按平台支持、回滚是否启用、保留窗口与健康检测条件，由回滚机制处理。</td>
+<td>不能将「支持回滚」理解为任何时候都能任意降版。</td>
+</tr>
+<tr>
+<td>配置合法但业务效果不对</td>
+<td>业务监测异常；由业务和发布策略决定修复、停用或受控回退。</td>
+<td>原生验签不理解配置是否符合业务预期，也不会自动回滚任意业务数据库。</td>
+</tr>
+</tbody></table>
+<p>原生侧有 VERIFIED、STAGED、ACTIVATED、SUCCESS，以及 ACTIVATION_FAILED、REVERT_IN_PROGRESS、REVERTED、REVERT_FAILED 等会话状态。状态机的存在用于描述和恢复安装事务，不意味着每个模块更新默认具备无限历史版本留存。[参考：原生 SessionState 定义](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;proto&#x2F;session_state.proto)。</p>
+<p>APEX 自身的可写模块数据可以纳入平台定义的快照 &#x2F; 恢复流程，但业务复制到其他路径的文件、应用私有数据库、文件格式迁移或云端状态不因此自动具备一致性。若 v2 已写出 v1 不能识别的数据，恢复 v1 的只读镜像仍可能不够。</p>
+<h1 id="对应到我们的客户配置-mount-方案"><a href="#对应到我们的客户配置-mount-方案" class="headerlink" title="对应到我们的客户配置 mount 方案"></a>对应到我们的客户配置 mount 方案</h1><p>platform_config 产出的配置文件原来随固件进入 &#x2F;vendor&#x2F;etc 等目录，而 APK 全家桶独立更新后，这些配置可能没有同步更新。配置 APEX 用来承载新的受验证文件集合；消费者保持原文件路径，是另一层产品扩展解决的问题。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">com.example.customerconfig.apex</span><br><span class="line">└── apex_payload.img</span><br><span class="line">    ├── apex_manifest.pb</span><br><span class="line">    ├── etc/customer_config/manifest.json</span><br><span class="line">    └── payload/vendor/etc/props.json</span><br><span class="line"></span><br><span class="line">原生激活后的源文件：</span><br><span class="line">/apex/com.example.customerconfig/poad/vendor/etc/props.json</span><br><span class="line"></span><br><span class="line">main init 自定义发布后的消费路径：</span><br><span class="line">/vendor/etc/props.json</span><br></pre></td></tr></table></figure>
+
+<p>这里有两个不同的 manifest：apex_manifest.pb 是原生模块清单；etc&#x2F;customer_config&#x2F;manifest.json 是我们定义的文件映射清单。后者的客户、平台、目标路径、大小与摘要等规则，不是原生 APEX 格式自带的业务能力。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" hidden>sequenceDiagram
+    autonumber
+    participant A as apexd：原生机制
+    participant I as main init：产品扩展
+    participant B as &#x2F;vendor&#x2F;etc&#x2F;props.json
+    participant C as 业务消费者
+    A-&gt;&gt;A: 验证并激活 com.example.customerconfig
+    A--&gt;&gt;I: 活跃模块信息与 &#x2F;apex 稳定入口可用
+    I-&gt;&gt;I: 检查默认命名空间、Enforcing、唯一活跃版本
+    I-&gt;&gt;I: 校验映射、目标边界、标签、权限与摘要
+    alt 配置发布检查全部通过
+        I-&gt;&gt;B: 将 APEX payload 单文件只读 bind 到原路径
+        I-&gt;&gt;C: 后续启动受该时序约束的消费者
+        C-&gt;&gt;B: 沿用原路径读取新内容
+    else 发布检查失败
+        I-&gt;&gt;I: 清理本轮挂载，保留或恢复固件基线
+        Note over A,I: 不自动将 APEX 模块回滚到上一版
+    end</pre></div>
+
+<p>**图 6　原生 APEX 激活与产品配置发布的边界。**源文件已经通过原生信任链后，main init 才负责把受限配置发布到原路径。该步骤不是让 apexd 任意覆盖系统目录。</p>
+<h2 id="原生机制和产品扩展各负责什么"><a href="#原生机制和产品扩展各负责什么" class="headerlink" title="原生机制和产品扩展各负责什么"></a>原生机制和产品扩展各负责什么</h2><table>
+<thead>
+<tr>
+<th>原生 APEX 提供</th>
+<th>当前配置方案另行实现 &#x2F; 约束</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>安装、容器与 payload 校验、版本候选管理</td>
+<td>从最终 platform_config 收集文件、客户及机型绑定、构建与发布索引</td>
+</tr>
+<tr>
+<td>激活 &#x2F;apex 下的只读模块视图</td>
+<td>main init 内建命令 customer_config_activate，在约定时序和默认命名空间发布原路径视图</td>
+</tr>
+<tr>
+<td>APEX session 与平台恢复机制</td>
+<td>清单校验、固定目标边界与敏感路径排除，以及发布失败后的本轮挂载清理</td>
+</tr>
+<tr>
+<td>镜像里的文件和 SELinux 标签</td>
+<td>消费者与系统工具对源 inode 标签的最小必要权限；不因目标路径不变自动继承原文件标签</td>
+</tr>
+<tr>
+<td>可读取的活跃版本</td>
+<td>业务重读、应用配置、业务回退；对早于发布步骤的消费者逐项核对时序</td>
+</tr>
+</tbody></table>
+<p>本地源码入口先检查 main init 身份、default 挂载命名空间、Enforcing 和 apexd 阶段，再读取 &#x2F;apex&#x2F;apex-info-list.xml 中该模块的唯一合法活跃版本，交给现有配置发布实现。它不再固定要求工厂 APEX 一定位于 &#x2F;vendor 的某个文件名，但原生模块信任要求仍然存在。实现位置：system&#x2F;core&#x2F;init&#x2F;customer_config_apex_bind.cpp、customer_config_apex_selection.cpp、customer_config_view.cpp。</p>
+<h2 id="为什么原路径不变，仍要检查-SELinux-和新增文件"><a href="#为什么原路径不变，仍要检查-SELinux-和新增文件" class="headerlink" title="为什么原路径不变，仍要检查 SELinux 和新增文件"></a>为什么原路径不变，仍要检查 SELinux 和新增文件</h2><p>bind mount 改变的是路径解析最终对应的对象，不会把源 inode 的 SELinux 标签自动变成原目标文件的标签。因此业务读权限、dumpstate 等系统工具的 getattr 权限仍可能受影响；这是产品扩展必须验证的边界，不能以「文件只来自 platform_config」免除。</p>
+<p>对已有普通文件做单文件 bind，目标文件必须存在；这种挂载本身不能在只读目录下凭空创建新文件名。我们代码中的目录锚点 &#x2F; 组合视图属于另行受限的扩展。能否新增以及能在哪些目录新增，取决于固件发布器的实现和白名单，不是把新文件放入 APEX 就自动获得权限。也不能据此覆盖整棵 &#x2F;system&#x2F;etc 并承诺不影响系统语义。</p>
+<p>当配置发布失败而恢复固件基线时，活跃 APEX 仍可能是新版本。这叫「发布层恢复基线」，不叫「原生 APEX 自动回滚」。相反，原生会话若恢复了旧模块，产品发布器应在下一次启动按当时实际活跃版本重新建立视图。</p>
+<p>关于该产品扩展的变更，可对照对应仓库的 <code>system/core</code> 提交记录。本文讲解机制，不将源码检查或局部验证表述为完整 CTS &#x2F; GTS 认证通过。</p>
+<h1 id="如何观察一次更新是否走完"><a href="#如何观察一次更新是否走完" class="headerlink" title="如何观察一次更新是否走完"></a>如何观察一次更新是否走完</h1><p>以下是 Android 15 测试设备的观察方法。需要设备允许调试且安装方具备对应权限；user 版本不意味着可以 adb root，也不意味着普通应用可以自行安装 APEX。先用只读命令观察，只有在获准测试的设备上才执行安装和重启。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">adb shell pm list packages --apex-only --show-versioncode</span><br><span class="line">adb shell pm list staged-sessions</span><br><span class="line">adb shell <span class="built_in">cat</span> /apex/apex-info-list.xml</span><br><span class="line">adb shell <span class="built_in">ls</span> -l /apex/com.example.customerconfig</span><br><span class="line">adb shell <span class="built_in">cat</span> /proc/self/mountinfo</span><br><span class="line">adb logcat -d -b all</span><br></pre></td></tr></table></figure>
+
+<p>这些命令分别回答「包管理看到什么」「安装事务处于什么状态」「哪个模块记录是 active」「稳定入口是否存在」「当前 shell 命名空间挂载了什么」「安装和启动过程中是否记录错误」。日志访问和部分元数据可见性仍受产品调试策略限制。要判断业务进程的视图，应在有权限的诊断环境中核对该进程的 mountinfo，而不是默认 shell 视图等同于所有进程。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">adb install --staged ./com.example.customerconfig.apex</span><br><span class="line">adb shell pm list staged-sessions</span><br><span class="line"><span class="comment"># 确认会话 ready，且允许设备重启后，再执行：</span></span><br><span class="line">adb reboot</span><br></pre></td></tr></table></figure>
+
+<p>安装前后至少保留：包来源 URL &#x2F; 摘要、原生模块名与版本、session ID、ready &#x2F; applied &#x2F; failed 状态，以及重启后的 active 记录。文件发布方案还要补充：目标路径是否实际挂载、只读属性、内容摘要、标签与消费者读取结果。<strong>只看 adb install 返回成功，证据不完整。</strong></p>
+<p>排查时按层收缩：先确认下载字节正确，再看安装会话是否 ready，再看重启后模块是否 active，最后看原路径发布与业务应用。不要因为 APEX 安装成功，就把业务仍读到旧配置直接归因于 apexd；缓存、启动早晚和发布失败都可能处在后半段。</p>
+<h1 id="源码阅读索引"><a href="#源码阅读索引" class="headerlink" title="源码阅读索引"></a>源码阅读索引</h1><p>本文机制说明以当前 Android 15 源码逐项核对；外部链接固定到 android15-release 分支，避免用 main 分支的新行为解释旧平台。AOSP 概述文档中的历史 JSON 格式示例，以对应版本构建器和 protobuf 定义校正。下列条目按生命周期排列。</p>
+<table>
+<thead>
+<tr>
+<th>阅读目标</th>
+<th>一手资料 &#x2F; 关键入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>整体设计</td>
+<td><a target="_blank" rel="noopener" href="https://source.android.com/docs/core/ota/apex">AOSP：APEX file format</a></td>
+</tr>
+<tr>
+<td>文件封装与 payload 签名</td>
+<td>[apexer.py](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexer&#x2F;apexer.py)：CreateApex、CreateApexPayload、SignImage</td>
+</tr>
+<tr>
+<td>模块元数据</td>
+<td>[apex_manifest.proto](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;proto&#x2F;apex_manifest.proto)：name、version、noCode、supportsRebootlessUpdate</td>
+</tr>
+<tr>
+<td>重启前会话验证</td>
+<td>[PackageSessionVerifier.java](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/">https://android.googlesource.com/platform/frameworks/base/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;services&#x2F;core&#x2F;java&#x2F;com&#x2F;android&#x2F;server&#x2F;pm&#x2F;PackageSessionVerifier.java)：verifyApex、endVerification</td>
+</tr>
+<tr>
+<td>工厂身份与更新候选</td>
+<td>[apex_file_repository.cpp](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apex_file_repository.cpp)：GetPublicKey、AddDataApex</td>
+</tr>
+<tr>
+<td>启动选择、校验、挂载与恢复</td>
+<td>[apexd.cpp](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;apexd&#x2F;apexd.cpp)：SelectApexForActivation、VerifyPackageStagedInstall、MountPackageImpl、ActivatePackageImpl、RevertActiveSessions</td>
+</tr>
+<tr>
+<td>启动后事务完成</td>
+<td>[StagingManager.java](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/">https://android.googlesource.com/platform/frameworks/base/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;services&#x2F;core&#x2F;java&#x2F;com&#x2F;android&#x2F;server&#x2F;pm&#x2F;StagingManager.java)：resumeSession、restoreSessions、onInstallationFailure</td>
+</tr>
+<tr>
+<td>原生会话状态</td>
+<td>[session_state.proto](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/apex/">https://android.googlesource.com/platform/system/apex/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;proto&#x2F;session_state.proto)</td>
+</tr>
+<tr>
+<td>挂载可见性</td>
+<td>[mount_namespace.cpp](<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/core/">https://android.googlesource.com/platform/system/core/</a> &#x2F;refs&#x2F;heads&#x2F;android15-release&#x2F;init&#x2F;mount_namespace.cpp)：SetupMountNamespaces</td>
+</tr>
+</tbody></table>
+<p>归纳到一次客户配置更新：.apex 封装并签署新的完整文件集合；原生安装链验证后等待重启；apexd 将认可版本激活到 &#x2F;apex；main init 的产品扩展再把允许的配置发布到原路径；业务消费者在自己的生命周期内读取并应用。这个顺序中的每一层，都有独立的成功条件和失败边界。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/">https://bravestsnail.github.io/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/AOSP/">AOSP</a><a class="post-meta__tags" href="/tags/APEX/">APEX</a></div><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">RK3576（Android 16）端侧大模型实测与落地选型总结</div></div><div class="info-2"><div class="info-item-1"> 📌 核心结论：在 RK3576（16 GB LPDDR4X-4224，Android 16，RKNPU v0.9.8，rknn-llm v1.3.1）上，综合首字延迟（TTFT）、流式吐字速度与回答准确度，真正进入日常可用区间的模型为 Qwen3-1.7B（纯文本主力）与 Qwen3-VL-2B（多模态识屏）。两模型均推荐采用 w4a16_g128 量化，双模型常驻仅占约 4.3 GB 内存；性能提升最有效的抓手是推理期锁频 + 禁用 cpuidle（+18%～24%）与System Prompt Cache（TTFT 压至 0.5 秒级）。  一、测试环境与前置核验要点本次验证围绕教育交互大屏离线智能交互场景展开，在真实量产级 RK3576 Android 16 硬件上完成了从模型导出、交叉编译到端到端性能与质量的全链路实测。实机环境为 rk3576 / edu_v2，系统为 Android 16（SDK 36，userdebug），配备 16 GB LPDDR4X-4224 内存与 96 GB 可用 /data 分区，内核 RKNPU 驱动版本为 v0.9.8，推理框架采...</div></div></div></a><a class="pagination-related" href="/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/" title="RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘</div></div><div class="info-2"><div class="info-item-1">适用：Rockchip Android 线刷与故障救援。整理日期：2026-12-10。案例结果：恢复引导链及 Recovery，正常 Android 启动未完成；用户已要求暂停。 1 本次结论与适用范围本文整理于 2026-12-10，基于 2026-12-09 本机 RK3576&#x2F;UFS 板卡的线刷救援。目标是形成可复用的诊断与操作方法，不把一次尚未完成的救援包装成成功案例。适用于 Rockchip Android 板卡的 USB 线刷与串口辅助诊断；具体 Loader、存储布局、命令参数和固件必须按目标板确认。 本次已从 Maskrom 推进到 SPL、U-Boot、Linux 和 Recovery。修正 4KB GPT 后解决了早期分区表无法识别的问题；重新补写 super 后，观察窗口内未再出现原来的 dm-verity corruption，但正常 Android 仍因 init 早期退出而重启。用户要求暂停后，未继续刷写或重启。最终结论：恢复了引导链和 Recovery，尚未完成正常系统救援；硬件、固件兼容性及写入问题仍需继续区分。    验收层级 本次结...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/08/27/note/Android/Framework/Android%20%E5%8F%8C%E4%BB%A3%E7%A0%81%E6%A0%91%E5%90%88%E5%B9%B6%E6%9C%BA%E5%88%B6%EF%BC%9Aframework%20%E4%B8%8E%20vendor%20%E5%A6%82%E4%BD%95%E7%BB%84%E6%88%90%E6%9C%80%E7%BB%88%E5%9B%BA%E4%BB%B6/" title="Android 双代码树合并机制：framework 与 vendor 如何组成最终固件"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-27</div><div class="info-item-2">Android 双代码树合并机制：framework 与 vendor 如何组成最终固件</div></div><div class="info-2"><div class="info-item-1">在 Treble 架构下，framework 和 vendor 可以独立构建，再通过 target files 合并为完整固件。这种模式能够解耦平台与硬件迭代，但也会带来明确的分区边界：一项修改即使编译成功，也未必会进入最终镜像。本文从构建流程、分区归属和 SELinux 策略重编译三个角度解释这一机制。  一、一次完整构建经历了什么1.1 顶层调度12345&lt;workspace&gt;/Makefilesystem: startbuild create_bin_symlink	@$(MAKE) -C vendor_tree prepare   # ① 生成硬件侧配置	@$(MAKE) -C framework_tree system # ② 构建 framework 侧  1.2 构建流水线&lt;framework_tree&gt;/device/&lt;vendor&gt;/buildtools/build_android.sh 的 build_system(): 123build setup -l framework_product-bp2a-userdebug -...</div></div></div></a><a class="pagination-related" href="/2026/12/03/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/%E9%85%8D%E7%BD%AE%E6%96%87%E4%BB%B6%E7%8B%AC%E7%AB%8B%20OTA%EF%BC%9A%E5%9B%9B%E7%A7%8D%E6%96%87%E4%BB%B6%E4%BA%A4%E4%BB%98%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E8%AE%A4%E8%AF%81%E8%BE%B9%E7%95%8C/" title="配置文件独立 OTA：四种文件交付方案对比与认证边界"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-03</div><div class="info-item-2">配置文件独立 OTA：四种文件交付方案对比与认证边界</div></div><div class="info-2"><div class="info-item-1">技术评审稿｜2026-12-03｜证据范围：截至 2026-12-02 的 Android 15 源码核对及本机 GTS 15371314 静态审查。 结论与评审前提platform_config 生成的配置和资源已进入系统分区；APK 全家桶更新后，这些文件仍可能停留在出厂版本。本次比较四种交付方式，目标是独立更新客户配置，并尽量保持存量读取方兼容。 当前建议：已有文件采用只读 bind mount，新增限定在预建客户专有目录。只读 OverlayFS 保留为候选，不能用「xattr 与 CTS 冲突」直接否决。 该建议基于本期接受专有目录新增、实际更新文件数量有限。现有证据没有证明 bind mount 或只读 OverlayFS 本身必然导致 CTS&#x2F;GTS 失败；两者均未完成本轮目标固件的完整认证验收，不能标为「已满足 EDLA」。  系统前提：正式 user、SELinux Enforcing，保持 Verified Boot 和原生 APEX 校验；不得依赖 adb root、disable-verity 或 permissive。 业务范围：客户配置、模型...</div></div></div></a><a class="pagination-related" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-21</div><div class="info-item-2">AOSP SELinux 策略目录变量详解：从源文件到固件产物</div></div><div class="info-2"><div class="info-item-1">AOSP 中有多组 SELinux 策略目录变量。它们的区别不只是读取目录不同，更决定了策略属于哪个分区、是否向 vendor 公开，以及在 target files 合并后能否进入最终固件。本文从编译产物出发，梳理这些变量的选择和排查方法。  一、先看终点：固件中的 SELinux 产物烧录到设备上的 SELinux 相关文件，主要分布在 system、system_ext、product、vendor 和 odm 等分区的 etc/selinux/ 目录中： 123456789101112131415161718192021222324252627282930/system/etc/selinux/├── plat_sepolicy.cil├── plat_file_contexts├── plat_property_contexts / plat_service_contexts / plat_hwservice_contexts├── mapping/&lt;version&gt;.cil├── mapping/&lt;version&gt;.compat.cil└── ...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</div></div><div class="info-2"><div class="info-item-1">适用平台：Android 17（AOSP &#x2F; MTK AIoT8391，Kernel 6.1，SELinux Enforcing）适用场景：在商用 &#x2F; 自研 Android 板上开启 AOSP AVF（Android Virtualization Framework）与原生 Linux Terminal（VmTerminalApp &#x2F; Debian VM），及跨应用安全复用单 VM 沙箱参考分支：temp/terminal-avf-enable（系统开启最小改动，3 仓）、temp/deepharness-vm-host（可选扩展：跨应用单 VM 宿主服务） 1. 背景与 AOSP AVF 能力链路1.1 普通非受保护 VM 与 pKVM 受保护 VM 的区别AOSP 的 Android Virtualization Framework（AVF）将虚拟机能力显式划分为**非受保护虚拟机（Non-Protected VM）与受保护虚拟机（Protected VM，即 pKVM）**两类。二者在内核隔离级别、引导参数与系统能力位上完全解耦，由 Virtu...</div></div></div></a><a class="pagination-related" href="/2022/09/21/posts/ViewModel%E7%9A%84%E7%A0%94%E7%A9%B6/" title="ViewModel的研究"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2022-09-22</div><div class="info-item-2">ViewModel的研究</div></div><div class="info-2"><div class="info-item-1">ViewModel的使用场景 Activity or Fragment为Controller  场景一、Controller配置变化导致其重建若需要保证Controller转屏前后的数据一致性，传统的方法需要我们在onSaveInstance保存数据，复杂类型的数据还必须实现Parcelable接口。使用ViewModel去维护数据则可以解决这个问题，ViewModel为我们在重建的时候保存了数据。 场景二、多Controler共享数据若要实现Activity和Fragment之间的做法，我们常用的方法有：SharedPreference、Database、全局变量、两者之间回调。这些实现会随着业务规模的扩大，变得难以维护，且不易独立进行测试。ViewModel独立于两者之间，只有两者共同维护一个ViewModel实例，就能轻松实现共享数据，而且ViewModel是与生命周期绑定的，不用去手动销毁。 ViewModel的原理 如图所示：  所有已经实例化的ViewModel缓存在ViewModelStore中，其实质就是一个HashMap； ViewModerStore与具体的C...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">RK3576（Android 16）端侧大模型实测与落地选型总结</div></div><div class="info-2"><div class="info-item-1"> 📌 核心结论：在 RK3576（16 GB LPDDR4X-4224，Android 16，RKNPU v0.9.8，rknn-llm v1.3.1）上，综合首字延迟（TTFT）、流式吐字速度与回答准确度，真正进入日常可用区间的模型为 Qwen3-1.7B（纯文本主力）与 Qwen3-VL-2B（多模态识屏）。两模型均推荐采用 w4a16_g128 量化，双模型常驻仅占约 4.3 GB 内存；性能提升最有效的抓手是推理期锁频 + 禁用 cpuidle（+18%～24%）与System Prompt Cache（TTFT 压至 0.5 秒级）。  一、测试环境与前置核验要点本次验证围绕教育交互大屏离线智能交互场景展开，在真实量产级 RK3576 Android 16 硬件上完成了从模型导出、交叉编译到端到端性能与质量的全链路实测。实机环境为 rk3576 / edu_v2，系统为 Android 16（SDK 36，userdebug），配备 16 GB LPDDR4X-4224 内存与 96 GB 可用 /data 分区，内核 RKNPU 驱动版本为 v0.9.8，推理框架采...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88-Android-%E9%9C%80%E8%A6%81-APEX"><span class="toc-number">1.</span> <span class="toc-text">为什么 Android 需要 APEX</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%8B%86%E5%BC%80%E4%B8%80%E4%B8%AA-apex-%E6%96%87%E4%BB%B6"><span class="toc-number">2.</span> <span class="toc-text">拆开一个 .apex 文件</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%AF%8F%E4%B8%80%E9%83%A8%E5%88%86%E7%94%B1%E8%B0%81%E8%AF%BB%E5%8F%96"><span class="toc-number">2.1.</span> <span class="toc-text">每一部分由谁读取</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E7%9B%B4%E6%8E%A5%E5%8E%8B%E7%BC%A9%E5%90%8E%E8%A7%A3%E5%8E%8B"><span class="toc-number">2.2.</span> <span class="toc-text">为什么不直接压缩后解压</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9E%84%E5%BB%BA%E3%80%81%E7%AD%BE%E5%90%8D%E5%92%8C%E4%BF%A1%E4%BB%BB%E9%93%BE"><span class="toc-number">3.</span> <span class="toc-text">构建、签名和信任链</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9E%84%E5%BB%BA%E6%9C%8D%E5%8A%A1%E5%99%A8%E5%AE%8C%E6%88%90%E5%93%AA%E4%BA%9B%E5%B7%A5%E4%BD%9C"><span class="toc-number">3.1.</span> <span class="toc-text">构建服务器完成哪些工作</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%A4%E5%B1%82%E7%AD%BE%E5%90%8D%E4%B8%8D%E6%98%AF%E9%87%8D%E5%A4%8D%E5%81%9A%E5%90%8C%E4%B8%80%E4%BB%B6%E4%BA%8B"><span class="toc-number">3.2.</span> <span class="toc-text">两层签名不是重复做同一件事</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%AE%89%E8%A3%85%EF%BC%9A%E5%85%88%E9%AA%8C%E8%AF%81%E5%92%8C%E6%9A%82%E5%AD%98%EF%BC%8C%E4%B8%8D%E7%AB%8B%E5%8D%B3%E6%9B%BF%E6%8D%A2%E8%BF%90%E8%A1%8C%E4%B8%AD%E7%9A%84%E6%A8%A1%E5%9D%97"><span class="toc-number">4.</span> <span class="toc-text">安装：先验证和暂存，不立即替换运行中的模块</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8F%82%E4%B8%8E%E8%80%85%E4%B8%8E%E8%90%BD%E7%9B%98%E4%BD%8D%E7%BD%AE"><span class="toc-number">4.1.</span> <span class="toc-text">参与者与落盘位置</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%89%E8%A3%85%E9%93%BE%E5%AE%9E%E9%99%85%E6%A3%80%E6%9F%A5%E4%BB%80%E4%B9%88"><span class="toc-number">4.2.</span> <span class="toc-text">安装链实际检查什么</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%90%AF%E5%8A%A8%EF%BC%9A%E5%A6%82%E4%BD%95%E6%8A%8A%E4%B8%80%E4%B8%AA%E5%8C%85%E6%8C%82%E5%88%B0-apex"><span class="toc-number">5.</span> <span class="toc-text">启动：如何把一个包挂到 &#x2F;apex</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%88%E9%80%89%E5%80%99%E9%80%89%EF%BC%8C%E5%86%8D%E5%BB%BA%E7%AB%8B%E8%AE%BE%E5%A4%87%E5%92%8C%E6%8C%82%E8%BD%BD"><span class="toc-number">5.1.</span> <span class="toc-text">先选候选，再建立设备和挂载</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B7%A5%E5%8E%82%E5%8C%85%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E4%B8%80%E5%AE%9A%E5%86%8D%E5%BB%BA%E4%B8%80%E5%B1%82-dm-verity"><span class="toc-number">5.2.</span> <span class="toc-text">工厂包为什么不一定再建一层 dm-verity</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%A8%B3%E5%AE%9A%E8%B7%AF%E5%BE%84%E5%92%8C%E5%91%BD%E5%90%8D%E7%A9%BA%E9%97%B4"><span class="toc-number">5.3.</span> <span class="toc-text">稳定路径和命名空间</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%8D%87%E7%BA%A7%EF%BC%9Av1-%E5%88%B0-v2-%E5%88%B0%E5%BA%95%E6%9B%BF%E6%8D%A2%E4%BA%86%E4%BB%80%E4%B9%88"><span class="toc-number">6.</span> <span class="toc-text">升级：v1 到 v2 到底替换了什么</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%BC%82%E5%B8%B8%E6%81%A2%E5%A4%8D%E5%92%8C%E4%B8%9A%E5%8A%A1%E5%9B%9E%E9%80%80%E4%B8%8D%E6%98%AF%E5%90%8C%E4%B8%80%E4%BB%B6%E4%BA%8B"><span class="toc-number">7.</span> <span class="toc-text">异常恢复和业务回退不是同一件事</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%AF%B9%E5%BA%94%E5%88%B0%E6%88%91%E4%BB%AC%E7%9A%84%E5%AE%A2%E6%88%B7%E9%85%8D%E7%BD%AE-mount-%E6%96%B9%E6%A1%88"><span class="toc-number">8.</span> <span class="toc-text">对应到我们的客户配置 mount 方案</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8E%9F%E7%94%9F%E6%9C%BA%E5%88%B6%E5%92%8C%E4%BA%A7%E5%93%81%E6%89%A9%E5%B1%95%E5%90%84%E8%B4%9F%E8%B4%A3%E4%BB%80%E4%B9%88"><span class="toc-number">8.1.</span> <span class="toc-text">原生机制和产品扩展各负责什么</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8E%9F%E8%B7%AF%E5%BE%84%E4%B8%8D%E5%8F%98%EF%BC%8C%E4%BB%8D%E8%A6%81%E6%A3%80%E6%9F%A5-SELinux-%E5%92%8C%E6%96%B0%E5%A2%9E%E6%96%87%E4%BB%B6"><span class="toc-number">8.2.</span> <span class="toc-text">为什么原路径不变，仍要检查 SELinux 和新增文件</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%A6%82%E4%BD%95%E8%A7%82%E5%AF%9F%E4%B8%80%E6%AC%A1%E6%9B%B4%E6%96%B0%E6%98%AF%E5%90%A6%E8%B5%B0%E5%AE%8C"><span class="toc-number">9.</span> <span class="toc-text">如何观察一次更新是否走完</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%BA%90%E7%A0%81%E9%98%85%E8%AF%BB%E7%B4%A2%E5%BC%95"><span class="toc-number">10.</span> <span class="toc-text">源码阅读索引</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

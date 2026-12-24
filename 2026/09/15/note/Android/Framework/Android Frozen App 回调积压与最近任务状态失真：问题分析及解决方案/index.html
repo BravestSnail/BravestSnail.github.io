@@ -1,0 +1,853 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="📌 **核心结论：**这不是第三方应用自身故障，而是 system_server 向已冻结 Launcher&#x2F;OSPIP 持续发送 oneway Binder 回调，导致异步事务积压、投递失败或接收进程被杀；与此同时，Launcher 把增量回调当成缓存正确性的前提，事件一旦丢失就会长期展示过期的最近任务。推荐采用“Launcher 使用入口强制对账 + Framework 对 fr">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="📌 **核心结论：**这不是第三方应用自身故障，而是 system_server 向已冻结 Launcher&#x2F;OSPIP 持续发送 oneway Binder 回调，导致异步事务积压、投递失败或接收进程被杀；与此同时，Launcher 把增量回调当成缓存正确性的前提，事件一旦丢失就会长期展示过期的最近任务。推荐采用“Launcher 使用入口强制对账 + Framework 对 fr">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-09-15T04:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.039Z">
+<meta property="article:author" content="BravestSnail">
+<meta property="article:tag" content="AMS">
+<meta property="article:tag" content="Android">
+<meta property="article:tag" content="Framework">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案",
+  "url": "https://bravestsnail.github.io/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-09-15T04:00:00.000Z",
+  "dateModified": "2026-12-24T07:24:41.039Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-09-15T04:00:00.000Z" title="发表于 2026-09-15 12:00:00">2026-09-15</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.039Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/">note</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/">Android</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/">Framework</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><blockquote>
+<p>📌 **核心结论：**这不是第三方应用自身故障，而是 system_server 向已冻结 Launcher&#x2F;OSPIP 持续发送 oneway Binder 回调，导致异步事务积压、投递失败或接收进程被杀；与此同时，Launcher 把增量回调当成缓存正确性的前提，事件一旦丢失就会长期展示过期的最近任务。推荐采用“<strong>Launcher 使用入口强制对账 + Framework 对 frozen listener 停止投递</strong>”的双层方案，先恢复数据一致性，再从源头消除 Binder 积压。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th><strong>文档状态</strong></th>
+<th>技术分析与方案评审稿，非 AOSP 官方结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>适用读者</strong></td>
+<td>Android Framework、Launcher&#x2F;SystemUI、OSPIP&#x2F;PIP 开发人员，技术负责人及测试人员</td>
+</tr>
+<tr>
+<td><strong>分析范围</strong></td>
+<td>Android 16 项目故障证据、AOSP Binder freezer 规则、Android 16&#x2F;17 frameworks&#x2F;base 源码对照</td>
+</tr>
+<tr>
+<td><strong>基线时间</strong></td>
+<td>2026-09-15；Android 17 对照分支 rk3588_x_develop，基线 c9975b38060532177d82bcc56e68b49d1230dca2</td>
+</tr>
+</tbody></table>
+<h1 id="问题背景"><a href="#问题背景" class="headerlink" title="问题背景"></a>问题背景</h1><h2 id="用户可见现象"><a href="#用户可见现象" class="headerlink" title="用户可见现象"></a>用户可见现象</h2><p>故障集中表现为最近任务列表与 system_server 的真实任务状态不一致：</p>
+<ul>
+<li>最近任务列表缺项，新打开的应用没有出现在 Overview 中；</li>
+<li>已经被系统移除的任务仍留在界面上；</li>
+<li>点击残留任务时，系统返回 task not found，Launcher 提示“App isn’t available”；</li>
+<li>重启 Launcher 后列表恢复，说明任务数据本身仍可从 system_server 重新获取，失真发生在客户端缓存及事件同步链路。</li>
+</ul>
+<h2 id="为什么冻结进程会改变-Binder-行为"><a href="#为什么冻结进程会改变-Binder-行为" class="headerlink" title="为什么冻结进程会改变 Binder 行为"></a>为什么冻结进程会改变 Binder 行为</h2><p>Android 会把没有可见组件的应用置于 cached 状态，并可能进一步冻结。进程被冻结后获得零 CPU 时间，不能执行任何用户态逻辑，但其 Binder 对象仍可能被其他进程调用。</p>
+<p>同步 Binder 调用需要等待返回，向 frozen app 发同步调用会带来线程长期阻塞风险。oneway Binder 调用不等待返回，因此内核会先缓存发往 frozen app 的异步事务，等应用解冻后再投递。问题在于缓存空间有限：发送持续发生而接收方完全不消费时，事务会不断累积；达到上限后可能出现投递失败、接收进程被杀，以及解冻后集中处理大量已经过期的事件。</p>
+<p>AOSP 对此给出的要求不是“扩大缓存”，而是由回调发送方识别 frozen 状态并暂停投递。详见 <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/ipc/binder-freezer?hl=zh-cn#use-remotecallbacklist">AOSP：处理缓存和冻结的应用</a> 与 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/developers/docs/+/refs/heads/main/api-guidelines/async.md">Android async and non-blocking API guidelines</a>。</p>
+<h1 id="本问题的证据与故障链"><a href="#本问题的证据与故障链" class="headerlink" title="本问题的证据与故障链"></a>本问题的证据与故障链</h1><h2 id="关键证据"><a href="#关键证据" class="headerlink" title="关键证据"></a>关键证据</h2><table>
+<thead>
+<tr>
+<th>证据类别</th>
+<th>观察结果</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>界面与系统状态不一致</td>
+<td>点击残留 task 后出现 task not found；重启 Launcher 后恢复</td>
+<td>不是应用安装状态本身异常，而是 Launcher 持有过期 taskId</td>
+</tr>
+<tr>
+<td>缓存停止更新</td>
+<td>多个时间点的 applyLoadPlan 结果完全相同</td>
+<td>最近任务缓存没有收到或没有处理后续变化通知</td>
+</tr>
+<tr>
+<td>Binder 投递失败</td>
+<td>failed_transaction_log 出现 system_server 向 Launcher&#x2F;OSPIP 的 async 事务失败，包含 ret -28</td>
+<td>异步事务空间耗尽，发送方已不能继续排队</td>
+</tr>
+<tr>
+<td>接收进程被杀</td>
+<td>日志出现 Async binder space running out while frozen</td>
+<td>接收方被冻结期间持续收到 oneway 回调，与 AOSP 描述的失效模式一致</td>
+</tr>
+<tr>
+<td>发送链路定位</td>
+<td>system_server 的 android.display 线程持续广播 ITaskStackListener</td>
+<td>对应 TaskChangeNotificationController 的 Handler 广播线程</td>
+</tr>
+</tbody></table>
+<p>关于容量应谨慎表述：Binder 映射区通常约为 1 MiB，异步事务可使用的额度往往只是其中一部分，最终值由目标内核实现决定。无论确切阈值是多少，只要接收方被冻结而发送方持续产生事件，扩大容量都只能延迟耗尽。</p>
+<h2 id="源码机制"><a href="#源码机制" class="headerlink" title="源码机制"></a>源码机制</h2><p>Android 16 的 <strong>TaskChangeNotificationController</strong> 使用普通 <strong>RemoteCallbackList<ITaskStackListener></strong> 保存远端监听器。Handler 收到 task created、removed、moved、description changed、snapshot changed 等消息后，通过 beginBroadcast()&#x2F;finishBroadcast() 逐一执行 oneway 回调。当前实现没有 frozen-callee policy，也没有在事件丢失后触发完整状态重同步。</p>
+<p>多用户场景会放大问题：每个用户的 Launcher、OSPIP 或其他系统组件都可能注册监听器。后台用户的进程更容易进入 frozen 状态，却仍是全局任务事件的广播目标。高分辨率设备、浏览器或文档应用频繁更新任务描述、缩略图和窗口状态时，事件产生速度进一步上升。</p>
+<h2 id="完整故障链"><a href="#完整故障链" class="headerlink" title="完整故障链"></a>完整故障链</h2><ol>
+<li>Launcher、OSPIP 等进程注册 ITaskStackListener，并基于回调维护本地最近任务缓存。</li>
+<li>后台用户或不可见组件进入 cached&#x2F;frozen 状态，进程不再获得 CPU。</li>
+<li>TaskChangeNotificationController 不了解或不处理接收方 frozen 状态，继续发送 oneway 回调。</li>
+<li>内核为 frozen 接收方缓存异步事务；高频事件与多用户 listener 使积压加速。</li>
+<li>异步事务空间耗尽后，新的通知投递失败，或接收进程因 async space 耗尽被系统杀死。</li>
+<li>Launcher 没有在 Overview 使用入口与 system_server 权威列表对账，因而继续显示旧缓存。</li>
+<li>用户点击已经不存在的 taskId，startActivityFromRecents 返回失败并显示“App isn’t available”。</li>
+</ol>
+<blockquote>
+<p>💡 **根因不是单点。**发送方不具备 frozen-aware 能力造成 Binder 积压；接收方只依赖增量事件、缺少权威状态对账造成用户可见的数据失真。只修改其中一侧，均不能同时覆盖稳定性和数据一致性。</p>
+</blockquote>
+<h1 id="责任边界"><a href="#责任边界" class="headerlink" title="责任边界"></a>责任边界</h1><table>
+<thead>
+<tr>
+<th>责任方</th>
+<th>应承担的修改</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Framework WM&#x2F;ATMS</td>
+<td>修改 TaskChangeNotificationController，使远端回调发送 frozen-aware；控制事件丢弃、合并或恢复策略</td>
+<td>它拥有 RemoteCallbackList，也只有发送方能阻止事务进入 frozen 进程的 Binder 队列；这是 AOSP 指南明确赋予系统服务的责任</td>
+</tr>
+<tr>
+<td>Launcher&#x2F;Recents</td>
+<td>在 Overview 可见和 task 启动失败时使缓存失效，并重新查询 getRecentTasks</td>
+<td>事件流不是数据库；回调可能因冻结、进程死亡或限流丢失，UI 必须能从权威状态恢复</td>
+</tr>
+<tr>
+<td>OSPIP&#x2F;SystemUI 等 listener</td>
+<td>验证冻结恢复后的状态一致性；对缓存型组件增加重新查询入口</td>
+<td>DROP 会改变冻结期间的事件可见性，消费者不能假定收到完整历史</td>
+</tr>
+<tr>
+<td>BSP&#x2F;内核</td>
+<td>确认 FrozenStateChangeCallback 运行时能力与目标内核 Binder 行为</td>
+<td>Framework API 存在不等于最终运行内核一定支持；但扩大 buffer 不是正式解法</td>
+</tr>
+<tr>
+<td>测试</td>
+<td>执行多用户、PIP、分屏、桌面模式和长稳压力回归</td>
+<td>监听器类型多、生命周期不同，必须验证无状态恢复回归</td>
+</tr>
+</tbody></table>
+<h1 id="AOSP-与业界通用方案调查"><a href="#AOSP-与业界通用方案调查" class="headerlink" title="AOSP 与业界通用方案调查"></a>AOSP 与业界通用方案调查</h1><h2 id="官方规则：冻结期间必须暂停回调"><a href="#官方规则：冻结期间必须暂停回调" class="headerlink" title="官方规则：冻结期间必须暂停回调"></a>官方规则：冻结期间必须暂停回调</h2><p>Android 异步 API 指南把要求分为两个等级：cached 状态通常应考虑暂停回调，frozen 状态则必须暂停。原因包括有限的 Binder 异步缓冲区、过期事件以及解冻后的突发处理。恢复时不要求完整回放所有历史事件，而应根据 API 语义恢复当前状态，并尽量合并暂停期间发生的变化。</p>
+<p>这意味着 frozen-aware 不是性能微调，而是系统服务回调 API 的正确性要求。对事件型通知可以丢弃，对状态型通知可保留最新值，对集合型状态应在恢复时计算差异或直接重新查询快照。</p>
+<h2 id="RemoteCallbackList-的三种策略"><a href="#RemoteCallbackList-的三种策略" class="headerlink" title="RemoteCallbackList 的三种策略"></a>RemoteCallbackList 的三种策略</h2><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>适用语义</th>
+<th>用于 ITaskStackListener 的评价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FROZEN_CALLEE_POLICY_DROP</td>
+<td>冻结期间的单次事件不重要，恢复后可重新读取当前状态</td>
+<td>最适合作为近期止血方案，但必须配套 Launcher 对账，否则本地缓存可能继续陈旧</td>
+</tr>
+<tr>
+<td>FROZEN_CALLEE_POLICY_ENQUEUE_MOST_RECENT</td>
+<td>同一回调代表一个可覆盖的最新状态，例如音量或电量</td>
+<td>不能直接用于混合接口。created、removed、moved、description 等不同回调中的“最后一条”并不等于完整任务状态</td>
+</tr>
+<tr>
+<td>FROZEN_CALLEE_POLICY_ENQUEUE_ALL</td>
+<td>必须保持完整顺序且事件量严格有界</td>
+<td>不推荐。它把内核积压迁移到 system_server Java 队列，还会引入 Message、SomeArgs、TaskSnapshot 和图形缓冲区生命周期风险</td>
+</tr>
+</tbody></table>
+<p>AOSP 引入 frozen-aware RemoteCallbackList 的基础实现可参考 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/d90ece04f506d01f8ac3ff71fed36e811471ff84^1..d90ece04f506d01f8ac3ff71fed36e811471ff84/">frameworks&#x2F;base：RemoteCallbackList frozen-callee policies</a>。</p>
+<h2 id="上游系统服务参考"><a href="#上游系统服务参考" class="headerlink" title="上游系统服务参考"></a>上游系统服务参考</h2><p><strong>DisplayManagerService</strong> 是最接近“平台级完整实现”的参考：它通过 IBinder.FrozenStateChangeCallback 跟踪接收方状态；冻结期间不发送 display events，而是记录 pending 状态；解冻后再合并并投递必要的更新。这个模式体现了“暂停、标脏、合并、恢复”的完整闭环。参考 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/display/DisplayManagerService.java">Android 16 DisplayManagerService</a>。</p>
+<p><strong>AppOpsService</strong> 已在部分异步通知场景使用 RemoteCallbackList.FROZEN_CALLEE_POLICY_DROP，说明 DROP 是上游认可的事件型回调处理方式。它适合作为代码形态参考，但 TaskStack 回调包含状态与事件混合语义，仍需额外的数据恢复设计。参考 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/appop/AppOpsService.java">Android 16 AppOpsService</a>。</p>
+<h2 id="Android-17-的参考改动与边界"><a href="#Android-17-的参考改动与边界" class="headerlink" title="Android 17 的参考改动与边界"></a>Android 17 的参考改动与边界</h2><p>核对 Android 17 分支后发现，TaskChangeNotificationController 仍是普通 new RemoteCallbackList&lt;&gt;() 与 beginBroadcast()&#x2F;finishBroadcast()，没有 frozen-callee policy，也没有解冻后的 dirty&#x2F;resync 机制。因此当前没有可以直接 cherry-pick 的 TaskChangeNotificationController frozen-aware 补丁。</p>
+<p>Android 17 的重要变化是把 onTaskSnapshotChanged&#x2F;onTaskSnapshotInvalidated 从 ITaskStackListener 拆到独立的 ITaskSnapshotListener、TaskSnapshotManager 和 SnapshotController 通道。AOSP 提交 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/d1b30acd28c37f9b8464d45e2f5a106e07b17503">d1b30acd：Tracking task snapshot usage in client process.(4&#x2F;N)</a> 明确说明其目的包括分离 snapshot 回调和跟踪客户端 snapshot 使用；后续 <a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/f4b07914ed579dad69433fe077a41bce1f5565fa">f4b07914：移除旧 snapshot 回调路径</a> 完成清理。</p>
+<p>该方向能隔离 TaskSnapshot 这种资源生命周期复杂、负载较高的对象，并降低通用 task listener 的职责，但 Android 17 的新 snapshot RemoteCallbackList 当前也没有 frozen policy。因此它是值得参考的长期通道拆分方案，不是本故障的完整修复。</p>
+<h1 id="候选解决方案对比"><a href="#候选解决方案对比" class="headerlink" title="候选解决方案对比"></a>候选解决方案对比</h1><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点与风险</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>扩大 Binder buffer 或调低击杀敏感度</td>
+<td>修改简单，可能延迟故障出现</td>
+<td>冻结期间生产速度持续大于消费速度，最终仍会耗尽；还可能放大内存占用和陈旧事件</td>
+<td><strong>不采用</strong>，只掩盖根因</td>
+</tr>
+<tr>
+<td>让 Launcher&#x2F;OSPIP freezer exempt</td>
+<td>避免目标进程被冻结</td>
+<td>增加长期后台 CPU&#x2F;内存成本，破坏系统统一进程治理，并把同类问题转移到其他 listener</td>
+<td><strong>不采用</strong>，仅适合极短期诊断</td>
+</tr>
+<tr>
+<td>仅做发送端限频</td>
+<td>降低 Binder 与 CPU 压力</td>
+<td>只要冻结时间足够长仍会积压；错误的跨事件合并会破坏顺序语义</td>
+<td><strong>后置优化</strong>，不能独立修复</td>
+</tr>
+<tr>
+<td>仅做 Launcher 强制对账</td>
+<td>用户每次进入 Overview 都能恢复真实列表；改动局部，风险较低</td>
+<td>system_server 仍持续向 frozen listener 发送事务，Binder 积压和进程被杀问题仍在</td>
+<td><strong>必须做的 P0</strong>，但不能单独结案</td>
+</tr>
+<tr>
+<td>仅使用 RemoteCallbackList DROP</td>
+<td>冻结期间不再写入 Binder 队列，直接消除主要积压源</td>
+<td>冻结期间事件会丢失；依赖完整事件历史的消费者可能产生陈旧状态</td>
+<td><strong>必须配套对账</strong></td>
+</tr>
+<tr>
+<td>Launcher 对账 + Framework DROP</td>
+<td>同时解决数据一致性与系统资源根因；使用 Android 16 已有平台能力；改动范围可控</td>
+<td>需验证 OSPIP、PIP、分屏、taskbar 等 listener；运行内核需支持 frozen-state callback</td>
+<td><strong>重点推荐，近期产品方案</strong></td>
+</tr>
+<tr>
+<td>每 listener 标脏，解冻后单次失效通知</td>
+<td>最符合 AOSP“暂停并合并恢复”的设计；消费者可及时 catch up</td>
+<td>需要自定义 CallbackRecord、并发与生命周期处理，改动和测试成本高于 DROP</td>
+<td><strong>长期平台化方案</strong></td>
+</tr>
+<tr>
+<td>回移 Android 17 snapshot 通道拆分</td>
+<td>隔离大对象和复杂引用生命周期，改善架构边界</td>
+<td>涉及 framework API、WM Shell、SystemUI、PIP、Recents 与 buffer 引用计数；且新通道仍需 frozen-aware</td>
+<td><strong>P2 按数据评估</strong>，不作为首轮修复</td>
+</tr>
+</tbody></table>
+<h1 id="重点推荐方案"><a href="#重点推荐方案" class="headerlink" title="重点推荐方案"></a>重点推荐方案</h1><h2 id="总体设计"><a href="#总体设计" class="headerlink" title="总体设计"></a>总体设计</h2><p>近期推荐采用两道防线：</p>
+<ol>
+<li>**P0：Launcher 权威状态对账。**不再把 ITaskStackListener 回调完整性作为缓存正确性的必要条件；每次 Overview 真正可见时，使最近任务缓存失效并重新调用 system_server 的 getRecentTasks。</li>
+<li>**P1：Framework frozen-aware DROP。**TaskChangeNotificationController 使用 Android 16 原生 RemoteCallbackList.Builder，为 frozen listener 配置 DROP，阻止 oneway 事务进入已冻结进程的 Binder 队列。</li>
+</ol>
+<p>P0 负责“即使事件丢了也能恢复”，P1 负责“冻结期间不再形成积压”。两者必须配套合入和验证。</p>
+<h2 id="P0：Launcher-修改建议"><a href="#P0：Launcher-修改建议" class="headerlink" title="P0：Launcher 修改建议"></a>P0：Launcher 修改建议</h2><ol>
+<li>在 RecentTasksList 暴露纯缓存失效接口，例如 invalidateTaskList()，内部复用已有 invalidateLoadedTasks()。</li>
+<li>由 RecentsModel 提供同语义封装，避免 RecentsView 直接访问内部列表。</li>
+<li>在 RecentsView.updateTaskStackListenerState() 中，当 handleTaskStackChanges 从 false 变为 true，也就是 Overview 从不可见变为需要处理任务变化时，执行 invalidate + reload。</li>
+<li>TaskView 启动最近任务失败并显示 toast 后，再执行一次完整 invalidate + reload。</li>
+</ol>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">invalidateTaskList</span><span class="params">()</span> &#123;</span><br><span class="line">    invalidateLoadedTasks();</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// Overview 变为可见</span></span><br><span class="line">mModel.invalidateTaskList();</span><br><span class="line">reloadIfNeeded();</span><br></pre></td></tr></table></figure>
+
+<p>启动失败后不建议只在本地删除一个 tile。一个 TaskView 可能代表 split pair、desktop task 或其他组合，局部删除既无法补回漏掉的新任务，也可能误伤仍有效的关联任务；重新查询完整列表更安全。</p>
+<h2 id="P1：Framework-修改建议"><a href="#P1：Framework-修改建议" class="headerlink" title="P1：Framework 修改建议"></a>P1：Framework 修改建议</h2><p>在 TaskChangeNotificationController 中，将普通 RemoteCallbackList 改为带 DROP 策略的 Builder，并把旧式 beginBroadcast()&#x2F;finishBroadcast() 改为 broadcast(Consumer)。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">mRemoteTaskStackListeners =</span><br><span class="line">        <span class="keyword">new</span> <span class="title class_">RemoteCallbackList</span>.Builder&lt;ITaskStackListener&gt;(</span><br><span class="line">                RemoteCallbackList.FROZEN_CALLEE_POLICY_DROP)</span><br><span class="line">                .setExecutor(<span class="keyword">new</span> <span class="title class_">HandlerExecutor</span>(mHandler))</span><br><span class="line">                .build();</span><br><span class="line"></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">forAllRemoteListeners</span><span class="params">(TaskStackConsumer callback, Message message)</span> &#123;</span><br><span class="line">    mRemoteTaskStackListeners.broadcast(listener -&gt; &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            callback.accept(listener, message);</span><br><span class="line">        &#125; <span class="keyword">catch</span> (RemoteException ignored) &#123;</span><br><span class="line">            <span class="comment">// RemoteCallbackList handles binder death.</span></span><br><span class="line">        &#125;</span><br><span class="line">    &#125;);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>选择 DROP 而不是 MOST_RECENT，是因为 ITaskStackListener 是混合语义接口：任务创建、删除、移动、描述更新和行为事件不能被一个全局“最后回调”正确代表。选择 DROP 的前提是 P0 已确保 Launcher 在使用入口重新读取权威状态。</p>
+<h2 id="能力开关与兼容策略"><a href="#能力开关与兼容策略" class="headerlink" title="能力开关与兼容策略"></a>能力开关与兼容策略</h2><ul>
+<li>实机确认 BinderProxy.isFrozenStateChangeCallbackSupported() 返回 true；源码存在 API 不能替代运行时检查。</li>
+<li>通过产品 feature flag 灰度启用 P1，记录启用状态和不支持时的明确告警。</li>
+<li>如果目标内核不支持 frozen callback，RemoteCallbackList 可能退化到旧行为；此时必须保留 P0，并把手工查询 frozen PID 仅作为旧内核临时兼容方案。</li>
+<li>OSPIP 为预编译组件时，无法仅靠静态源码确认其是否依赖完整历史事件，必须做黑盒恢复测试。</li>
+</ul>
+<h2 id="长期演进：暂停、标脏、单次恢复"><a href="#长期演进：暂停、标脏、单次恢复" class="headerlink" title="长期演进：暂停、标脏、单次恢复"></a>长期演进：暂停、标脏、单次恢复</h2><p>如果要形成更适合上游提交的平台方案，可参考 DisplayManagerService，为每个远端 listener 维护 frozen 与 dirty 状态：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">listener 冻结</span><br><span class="line">    -&gt; 不发送详细 task 回调</span><br><span class="line">    -&gt; taskStackDirty = true</span><br><span class="line"></span><br><span class="line">listener 解冻</span><br><span class="line">    -&gt; 如果 taskStackDirty</span><br><span class="line">    -&gt; 仅发送一次 onTaskStackChanged()</span><br><span class="line">    -&gt; Launcher 重新查询完整 recent tasks</span><br></pre></td></tr></table></figure>
+
+<p>这种方式保留了“恢复后立即 catch up”的体验，又不会重放冻结期间的全部过期事件。实现上也可以把轻量的“状态已失效”通知拆成独立 RemoteCallbackList 并使用 ENQUEUE_MOST_RECENT，而详细事件通道使用 DROP。无论采用哪种形态，都应确保每一种 policy 对应单一、明确的事件语义。</p>
+<h1 id="实施计划"><a href="#实施计划" class="headerlink" title="实施计划"></a>实施计划</h1><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>主要动作</th>
+<th>交付物</th>
+<th>进入下一阶段条件</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>P0</td>
+<td>Launcher Overview 入口和启动失败后的强制对账</td>
+<td>Launcher 修改、单元测试、任务组合回归</td>
+<td>漏事件后 UI 能从 getRecentTasks 恢复</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>TaskChangeNotificationController 使用 frozen-aware DROP 与 broadcast API</td>
+<td>Framework 修改、feature flag、能力日志</td>
+<td>冻结期间不再新增对应 oneway 失败</td>
+</tr>
+<tr>
+<td>灰度</td>
+<td>OSPIP、多用户、PIP、分屏、taskbar 回归</td>
+<td>兼容性矩阵、问题清单、回退验证</td>
+<td>无状态恢复回归，关键指标达标</td>
+</tr>
+<tr>
+<td>长稳</td>
+<td>24 小时高频任务变化压力测试</td>
+<td>前后 Binder 指标、进程存活与 UI 对账报告</td>
+<td>满足全部验收标准</td>
+</tr>
+<tr>
+<td>P2</td>
+<td>按数据决定 description 合并、dirty 恢复或 snapshot 通道拆分</td>
+<td>平台化设计与独立性能数据</td>
+<td>存在剩余压力且收益大于迁移风险</td>
+</tr>
+</tbody></table>
+<h1 id="测试与验收标准"><a href="#测试与验收标准" class="headerlink" title="测试与验收标准"></a>测试与验收标准</h1><h2 id="测试场景"><a href="#测试场景" class="headerlink" title="测试场景"></a>测试场景</h2><ul>
+<li>所有者用户与至少一个次级用户并存，交替切换前后台并等待后台 Launcher&#x2F;OSPIP 冻结；</li>
+<li>持续制造 Chrome、Google Docs 等应用的任务描述更新、任务创建&#x2F;删除和前后台切换；</li>
+<li>覆盖 Overview 快速开关、任务点击、应用卸载&#x2F;禁用、进程重启；</li>
+<li>覆盖 PIP 进入&#x2F;退出、分屏、desktop task、taskbar、锁屏和用户切换；</li>
+<li>执行至少 24 小时长稳压测，并记录修改前后的同口径数据。</li>
+</ul>
+<h2 id="验收条件"><a href="#验收条件" class="headerlink" title="验收条件"></a>验收条件</h2><ol>
+<li>system_server 向 Launcher&#x2F;OSPIP 的目标 task listener oneway ENOSPC&#x2F;ret -28 为 0。</li>
+<li>Launcher&#x2F;OSPIP 不再因 Async binder space running out while frozen 被杀。</li>
+<li>每次打开 Overview 后，UI taskId 集合与对应用户的 dumpsys activity recents 一致。</li>
+<li>已删除任务不再残留，新建任务能在下一次打开 Overview 时出现，排序正确。</li>
+<li>OSPIP、PIP、分屏、taskbar、desktop task 和用户切换没有状态恢复异常。</li>
+<li>记录 BR_FAILED_REPLY、BR_ONEWAY_SPAM_SUSPECT 的前后差值和发送&#x2F;接收进程；不以全局累计值绝对为零作为唯一标准，因为其他 Binder 调用也会贡献计数。</li>
+</ol>
+<h1 id="风险、回退与适用边界"><a href="#风险、回退与适用边界" class="headerlink" title="风险、回退与适用边界"></a>风险、回退与适用边界</h1><ul>
+<li>**兼容性风险：**某些 listener 可能依赖冻结期间的事件历史。应优先改为恢复时查询当前状态，而不是要求完整重放。</li>
+<li>**内核能力风险：**frozen-state callback 不受支持时，P1 会失效或退化；通过 capability check、feature flag 和告警控制。</li>
+<li>**线程与资源风险：**从 beginBroadcast 迁移到 broadcast 时，要确保 executor、Message、SomeArgs 和 TaskSnapshot 引用生命周期正确；不要将异步使用的可回收对象直接捕获到长期队列。</li>
+<li>**回退策略：**P1 可通过 feature flag 关闭并恢复旧广播行为；P0 建议保留，因为它本身提高最近任务缓存的自愈能力。</li>
+<li>**证据边界：**Android 17 的 snapshot 拆分证明了上游在收敛通道职责和资源生命周期，但其提交目的不是 Binder freezer，不能将其描述为本问题的现成官方修复。</li>
+</ul>
+<h1 id="最终建议"><a href="#最终建议" class="headerlink" title="最终建议"></a>最终建议</h1><blockquote>
+<p>✅ **推荐决策：**由 Launcher 团队先合入 P0 强制对账，由 Framework WM&#x2F;ATMS 团队同步合入 P1 frozen-aware DROP，以 feature flag 灰度；OSPIP&#x2F;SystemUI 团队完成恢复一致性验证，测试团队执行多用户与 24 小时长稳。P0 与 P1 共同作为本问题的结案方案。DisplayManagerService 式的 dirty&#x2F;coalesce 恢复机制和 Android 17 TaskSnapshot 通道拆分列为 P2，仅在首轮修复后仍有可量化压力时推进。</p>
+</blockquote>
+<p>这个选择符合 AOSP 的两个核心原则：系统服务不得继续向 frozen app 灌入回调；恢复时应让客户端获得简洁的最新状态，而不是重放无界、可能过期的历史事件。</p>
+<h1 id="参考资料"><a href="#参考资料" class="headerlink" title="参考资料"></a>参考资料</h1><ol>
+<li><a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/ipc/binder-freezer?hl=zh-cn#use-remotecallbacklist">AOSP：处理缓存和冻结的应用</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/developers/docs/+/refs/heads/main/api-guidelines/async.md">Android async and non-blocking API guidelines</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/d90ece04f506d01f8ac3ff71fed36e811471ff84^1..d90ece04f506d01f8ac3ff71fed36e811471ff84/">AOSP RemoteCallbackList frozen-aware 基础实现</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/display/DisplayManagerService.java">Android 16 DisplayManagerService frozen&#x2F;pending 参考实现</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/appop/AppOpsService.java">Android 16 AppOpsService DROP 参考实现</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/d1b30acd28c37f9b8464d45e2f5a106e07b17503">Android 17：拆分 ITaskSnapshotListener</a></li>
+<li><a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/frameworks/base/+/f4b07914ed579dad69433fe077a41bce1f5565fa">Android 17：移除旧 TaskStackListener snapshot 回调</a></li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/">https://bravestsnail.github.io/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/Framework/">Framework</a><a class="post-meta__tags" href="/tags/AMS/">AMS</a></div><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/02/note/%E5%B7%A5%E5%85%B7/Google%20AI%20Pro%20%E8%B5%A0%E9%87%91%E9%A2%86%E5%8F%96%E4%B8%8E%20GCP%20%E7%BE%8E%E8%A5%BF%20Mihomo%20%E4%BB%A3%E7%90%86%E9%83%A8%E7%BD%B2%E5%85%A8%E6%B5%81%E7%A8%8B%E6%8C%87%E5%8D%97/" title="Google AI Pro 赠金领取与 GCP 美西 Mihomo 代理部署全流程指南"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Google AI Pro 赠金领取与 GCP 美西 Mihomo 代理部署全流程指南</div></div><div class="info-2"><div class="info-item-1">本文记录从验证 Google AI Pro 会员附带云权益开始，在 Google Cloud Platform（GCP）美西永久免费节点创建云服务器、完成防超额预算预警与 SSH 加固，直至使用 Docker 部署 Mihomo 双协议代理服务并配置多端客户端的完整落地方案。文中涉及的公网 IP、UUID、密钥及密码均已脱敏为占位符，实际凭证请以服务器本地 /opt/mihomo/credentials.txt 为准。 1. 权益核对与赠金领取订阅 Google AI Pro（付费主账号，家庭组成员不可领）后，账号自动附带 Google Colab 每月 200 Compute Units 算力单元，以及通过 Google Developer Program 高级方案发放的每月 $10 通用 Google Cloud 抵扣金。新开通 GCP 结算账号时，通常还会叠加 90 天有效期的 $300 新手试用赠金。其中每笔 $10 月度赠金有效期为 12 个月，当月未用完可滚动结转，并可直接抵扣 Compute Engine、网络流量、Gemini API 等绝大多数 GCP 自营服务...</div></div></div></a><a class="pagination-related" href="/2026/08/27/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/Freeform%20%E7%AA%97%E5%8F%A3%E6%A8%A1%E5%BC%8F%E4%B8%8E%20CTS%EF%BC%9Afeature%20%E5%A3%B0%E6%98%8E%E4%B8%8E%E6%BA%90%E7%A0%81%E6%94%B9%E5%8A%A8%E7%9A%84%E5%90%88%E8%A7%84%E6%80%A7%E5%88%86%E6%9E%90/" title="Freeform 窗口模式与 CTS：feature 声明与源码改动的合规性分析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Freeform 窗口模式与 CTS：feature 声明与源码改动的合规性分析</div></div><div class="info-2"><div class="info-item-1">设备未声明 android.software.freeform_window_management feature。产品希望通过系统源码改动，让指定应用能通过 ActivityOptions.setLaunchWindowingModeCompat(FREEFORM) + setLaunchBounds() 以小窗（freeform）模式启动。需要评估两条路线是否可行、以及能否通过 CTS：  路线 A：只添加 feature 声明文件 android.software.freeform_window_management.xml，framework 本身不真正开启 freeform 支持； 路线 B：不声明 feature，仅修改源码强制应用以 freeform 模式启动。  结论先行：两条路线都不能通过 CTS；要让应用真正进入 freeform 且通过 CTS，必须同时满足 feature 声明与 framework 层能力开启，并完整实现 freeform 窗口行为。 二、框架层判定机制：feature 不是唯一开关WMS &#x2F; ATMS 判定设备是否支持 fre...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/07/17/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E5%85%A8%E5%B1%8F%20Activity%20%E7%AA%97%E5%8F%A3%E5%8C%96%E6%8E%A2%E7%B4%A2%EF%BC%9A%E5%8F%AF%E8%A1%8C%E6%80%A7%E4%B8%8E%E8%BE%B9%E7%95%8C/" title="全屏 Activity 窗口化探索：可行性与边界"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-17</div><div class="info-item-2">全屏 Activity 窗口化探索：可行性与边界</div></div><div class="info-2"><div class="info-item-1"> 💡 **一句话结论：**把一个全屏 Activity 改造成”可调尺寸、可拖拽”的浮窗，完全可行；但想让它”点窗口外面能感知到（ACTION_OUTSIDE）”，在 Activity 自身上 做不到，只能用独立的 WindowManager 叠加层。  一、背景与目标我们手上有一批原本全屏运行的 Activity，希望在不改动业务逻辑的前提下，把它们变成可自由调节尺寸、可拖拽移动的浮动窗口。本文记录从”能不能做”到”边界在哪”的完整探索链路，并给出每一步的实测证据。 探索载体是一个独立的 demo Activity（FloatingWindowActivity），用 windowIsFloating=true 主题承载，逐项验证尺寸 &#x2F; 位置 &#x2F; 触摸 &#x2F; 外部点击等能力。 二、结论速览：能做 vs 不能做   能力 Activity 浮窗 WindowManager 叠加层    任意尺寸（含 1×1 隐形宿主） ✅ 可行 ✅ 可行   gravity &#x2F; x &#x2F; y 定位、改 attributes 实时生效 ✅ 可行 ✅ ...</div></div></div></a><a class="pagination-related" href="/2026/08/14/note/Android/Framework/%E6%B7%B1%E5%85%A5%20Android%20DropBoxManager%EF%BC%9A%E7%B3%BB%E7%BB%9F%E7%BA%A7%E8%AF%8A%E6%96%AD%E6%95%B0%E6%8D%AE%E6%94%B6%E9%9B%86%E6%9C%BA%E5%88%B6%E5%85%A8%E8%A7%A3%E6%9E%90/" title="深入 Android DropBoxManager：系统级诊断数据收集机制全解析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-14</div><div class="info-item-2">深入 Android DropBoxManager：系统级诊断数据收集机制全解析</div></div><div class="info-2"><div class="info-item-1"> 本文基于 Android 15（AOSP）源码，完整剖析 DropBoxManager 的设计、实现与工程实践。  为什么需要 DropBoxManager在 Android 这样复杂的系统中，诊断数据无处不在——应用崩溃的 stacktrace、ANR 堆栈、kernel panic 日志、watchdog 超时记录、system_server 异常……这些数据有两个共同诉求： 必须持久化：崩溃往往发生在系统不稳定时刻，内存里的日志随时可能丢失。 必须受控：不能无限增长撑爆磁盘，也不能任由单个数据源淹没其他数据。 DropBoxManager（以下简称 DropBox）就是为解决这两个问题而生的系统服务。AOSP 源码给它下了一句精准的定义：  Enqueues chunks of data from various sources. The queue is size bounded and will drop old data if the enqueued data exceeds the maximum size. You can think of this as a...</div></div></div></a><a class="pagination-related" href="/2025/12/04/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E5%85%A8%E5%B1%8F%E7%AA%97%E5%8F%A3%E6%89%8B%E6%9F%84%E8%A7%A6%E6%91%B8%E4%BA%8B%E4%BB%B6%E8%8E%B7%E5%8F%96/" title="全屏窗口手柄触摸事件获取"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-12-04</div><div class="info-item-2">全屏窗口手柄触摸事件获取</div></div><div class="info-2"><div class="info-item-1">问题描述在OS4.0中，当窗口全屏时，窗口手柄（handle）位于状态栏上方。即使被状态栏遮挡，窗口手柄仍需要能够接收触摸事件。 解决方案概述系统提供了两种方案来解决这个问题： 方案1：窗口层级方案（推荐）将窗口手柄放在状态栏层上方，使用 TYPE_STATUS_BAR_ADDITIONAL 窗口类型。 方案2：输入监控方案（当前实现）使用 InputMonitor 监控触摸事件，并通过 pilferPointers() 从状态栏”偷取”触摸事件。 方案1：窗口层级方案实现原理使用 AdditionalSystemViewContainer 创建位于状态栏上方的窗口，窗口类型为 TYPE_STATUS_BAR_ADDITIONAL。 关键代码文件：base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/additionalviewcontainer/AdditionalSystemViewContainer.kt 1234567891011121314151617181920212223class Ad...</div></div></div></a><a class="pagination-related" href="/2025/12/03/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E5%90%AF%E7%94%A8%20Multi-Window%20%E5%92%8C%20Freeform%20%E6%94%AF%E6%8C%81%E8%AF%B4%E6%98%8E/" title="启用 Multi-Window 和 Freeform 支持说明"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-12-03</div><div class="info-item-2">启用 Multi-Window 和 Freeform 支持说明</div></div><div class="info-2"><div class="info-item-1">概述Android 系统支持多种多窗口模式：  Multi-Window（多窗口）：基础的多窗口支持 Freeform（自由窗口）：可自由移动和调整大小的窗口模式 Split-Screen（分屏）：分屏多窗口模式 Picture-in-Picture（画中画）：画中画模式  启用方法方法1：通过系统配置文件（推荐用于生产环境）1.1 启用 Multi-Window 支持编辑配置文件：frameworks/base/core/res/res/values/config.xml 123456&lt;!-- True if the device supports at least one form of multi-window.     E.g. freeform, split-screen, picture-in-picture. --&gt;&lt;bool name=&quot;config_supportsMultiWindow&quot;&gt;true&lt;/bool&gt;&lt;!-- True if the device supports split screen...</div></div></div></a><a class="pagination-related" href="/2025/07/19/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/%E5%A4%9A%E7%AA%97%E5%8F%A3%E4%B8%8B%20GMS%20%E5%BA%94%E7%94%A8%E5%85%B3%E9%97%AD%E5%BC%82%E5%B8%B8%E9%97%AE%E9%A2%98%E8%A7%A3%E5%86%B3%E8%BF%87%E7%A8%8B%E6%80%BB%E7%BB%93/" title="多窗口下 GMS 应用关闭异常问题解决过程总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-19</div><div class="info-item-2">多窗口下 GMS 应用关闭异常问题解决过程总结</div></div><div class="info-2"><div class="info-item-1">问题描述Jira工单： SYSTEMOS-194629标题： 【Optoma_box_edla_sa12_多窗口】多窗口下，某些gms谷歌应用点击关闭异常状态： 已解决优先级： 中   问题现象 在多窗口模式下，某些谷歌应用（如Safety、Calendar、Drive、Google TV、Keep Notes等）点击关闭按钮时异常 需要点击多次才能关闭应用 关闭操作有明显的延迟  操作步骤 系统开启多窗口模式 打开某些谷歌应用（如：safety，calendar，drive，google tv，keep notes） 尝试关闭谷歌应用  实际结果 点击关闭貌似无效，需要点击多次  期望结果 正常关闭应用  原始Jira分析过程第一步：系统事件日志分析查看系统事件日志发现，从AMS完成销毁Activity到WMS销毁Task之间有4s的间隔。  第二步：日志打印对比分析添加日志打印对比： 正常快速关闭的应用：异常的GMS应用： 日志可以发现异常的GMS应用没有立即关闭的原因是在执行动画，可能是应用退出动画。 第三步：断点调试分析断点调试发现： Safety关闭时有两个Activi...</div></div></div></a><a class="pagination-related" href="/2026/04/01/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/HOME%20%E9%94%AE%E6%94%B6%E8%B5%B7%E7%BD%AE%E9%A1%B6%E7%AA%97%E5%8F%A3%E6%AE%8B%E7%95%99%E9%98%B4%E5%BD%B1%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/" title="HOME 键收起置顶窗口残留阴影问题分析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-01</div><div class="info-item-2">HOME 键收起置顶窗口残留阴影问题分析</div></div><div class="info-2"><div class="info-item-1">背景现象是：当系统中同时存在一个 fullscreen task 和一个 freeform alwaysOnTop task 时，按下 Home 后，fullscreen task 会正常收起，但 freeform task 没有完整收起，屏幕残留阴影 &#x2F; caption bar &#x2F; decor；而仅存在 freeform alwaysOnTop task 时，按 Home 又可以正常收起。 这说明问题并不是 freeform alwaysOnTop 本身无法收起，而是只在多候选 task 共存时出现异常。 排查过程这次分析中，先后验证过几类可能方案：  Launcher &#x2F; Quickstep 动画问题结论：不是根因。 Launcher3 只是消费 TransitionInfo 中已有的 changes；如果 freeform task 根本没进入这轮 transition，Launcher 不会主动补处理。 ATMS &#x2F; WM Shell &#x2F; Transition 收集问题一度怀疑 Home 路径只把 fullscreen t...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E9%97%AE%E9%A2%98%E8%83%8C%E6%99%AF"><span class="toc-number">1.</span> <span class="toc-text">问题背景</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%94%A8%E6%88%B7%E5%8F%AF%E8%A7%81%E7%8E%B0%E8%B1%A1"><span class="toc-number">1.1.</span> <span class="toc-text">用户可见现象</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E5%86%BB%E7%BB%93%E8%BF%9B%E7%A8%8B%E4%BC%9A%E6%94%B9%E5%8F%98-Binder-%E8%A1%8C%E4%B8%BA"><span class="toc-number">1.2.</span> <span class="toc-text">为什么冻结进程会改变 Binder 行为</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%AC%E9%97%AE%E9%A2%98%E7%9A%84%E8%AF%81%E6%8D%AE%E4%B8%8E%E6%95%85%E9%9A%9C%E9%93%BE"><span class="toc-number">2.</span> <span class="toc-text">本问题的证据与故障链</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%B3%E9%94%AE%E8%AF%81%E6%8D%AE"><span class="toc-number">2.1.</span> <span class="toc-text">关键证据</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%BA%90%E7%A0%81%E6%9C%BA%E5%88%B6"><span class="toc-number">2.2.</span> <span class="toc-text">源码机制</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%8C%E6%95%B4%E6%95%85%E9%9A%9C%E9%93%BE"><span class="toc-number">2.3.</span> <span class="toc-text">完整故障链</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%B4%A3%E4%BB%BB%E8%BE%B9%E7%95%8C"><span class="toc-number">3.</span> <span class="toc-text">责任边界</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#AOSP-%E4%B8%8E%E4%B8%9A%E7%95%8C%E9%80%9A%E7%94%A8%E6%96%B9%E6%A1%88%E8%B0%83%E6%9F%A5"><span class="toc-number">4.</span> <span class="toc-text">AOSP 与业界通用方案调查</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%98%E6%96%B9%E8%A7%84%E5%88%99%EF%BC%9A%E5%86%BB%E7%BB%93%E6%9C%9F%E9%97%B4%E5%BF%85%E9%A1%BB%E6%9A%82%E5%81%9C%E5%9B%9E%E8%B0%83"><span class="toc-number">4.1.</span> <span class="toc-text">官方规则：冻结期间必须暂停回调</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#RemoteCallbackList-%E7%9A%84%E4%B8%89%E7%A7%8D%E7%AD%96%E7%95%A5"><span class="toc-number">4.2.</span> <span class="toc-text">RemoteCallbackList 的三种策略</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%8A%E6%B8%B8%E7%B3%BB%E7%BB%9F%E6%9C%8D%E5%8A%A1%E5%8F%82%E8%80%83"><span class="toc-number">4.3.</span> <span class="toc-text">上游系统服务参考</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#Android-17-%E7%9A%84%E5%8F%82%E8%80%83%E6%94%B9%E5%8A%A8%E4%B8%8E%E8%BE%B9%E7%95%8C"><span class="toc-number">4.4.</span> <span class="toc-text">Android 17 的参考改动与边界</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%80%99%E9%80%89%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="toc-number">5.</span> <span class="toc-text">候选解决方案对比</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E9%87%8D%E7%82%B9%E6%8E%A8%E8%8D%90%E6%96%B9%E6%A1%88"><span class="toc-number">6.</span> <span class="toc-text">重点推荐方案</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%80%BB%E4%BD%93%E8%AE%BE%E8%AE%A1"><span class="toc-number">6.1.</span> <span class="toc-text">总体设计</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#P0%EF%BC%9ALauncher-%E4%BF%AE%E6%94%B9%E5%BB%BA%E8%AE%AE"><span class="toc-number">6.2.</span> <span class="toc-text">P0：Launcher 修改建议</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#P1%EF%BC%9AFramework-%E4%BF%AE%E6%94%B9%E5%BB%BA%E8%AE%AE"><span class="toc-number">6.3.</span> <span class="toc-text">P1：Framework 修改建议</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%83%BD%E5%8A%9B%E5%BC%80%E5%85%B3%E4%B8%8E%E5%85%BC%E5%AE%B9%E7%AD%96%E7%95%A5"><span class="toc-number">6.4.</span> <span class="toc-text">能力开关与兼容策略</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%95%BF%E6%9C%9F%E6%BC%94%E8%BF%9B%EF%BC%9A%E6%9A%82%E5%81%9C%E3%80%81%E6%A0%87%E8%84%8F%E3%80%81%E5%8D%95%E6%AC%A1%E6%81%A2%E5%A4%8D"><span class="toc-number">6.5.</span> <span class="toc-text">长期演进：暂停、标脏、单次恢复</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%AE%9E%E6%96%BD%E8%AE%A1%E5%88%92"><span class="toc-number">7.</span> <span class="toc-text">实施计划</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%B5%8B%E8%AF%95%E4%B8%8E%E9%AA%8C%E6%94%B6%E6%A0%87%E5%87%86"><span class="toc-number">8.</span> <span class="toc-text">测试与验收标准</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%B5%8B%E8%AF%95%E5%9C%BA%E6%99%AF"><span class="toc-number">8.1.</span> <span class="toc-text">测试场景</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%AA%8C%E6%94%B6%E6%9D%A1%E4%BB%B6"><span class="toc-number">8.2.</span> <span class="toc-text">验收条件</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E9%A3%8E%E9%99%A9%E3%80%81%E5%9B%9E%E9%80%80%E4%B8%8E%E9%80%82%E7%94%A8%E8%BE%B9%E7%95%8C"><span class="toc-number">9.</span> <span class="toc-text">风险、回退与适用边界</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%80%E7%BB%88%E5%BB%BA%E8%AE%AE"><span class="toc-number">10.</span> <span class="toc-text">最终建议</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-number">11.</span> <span class="toc-text">参考资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

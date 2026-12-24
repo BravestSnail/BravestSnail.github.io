@@ -1,0 +1,715 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="适用：Rockchip Android 线刷与故障救援。整理日期：2026-12-10。案例结果：恢复引导链及 Recovery，正常 Android 启动未完成；用户已要求暂停。 1 本次结论与适用范围本文整理于 2026-12-10，基于 2026-12-09 本机 RK3576&#x2F;UFS 板卡的线刷救援。目标是形成可复用的诊断与操作方法，不把一次尚未完成的救援包装成成功案例。适用于">
+<meta property="og:type" content="article">
+<meta property="og:title" content="RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="适用：Rockchip Android 线刷与故障救援。整理日期：2026-12-10。案例结果：恢复引导链及 Recovery，正常 Android 启动未完成；用户已要求暂停。 1 本次结论与适用范围本文整理于 2026-12-10，基于 2026-12-09 本机 RK3576&#x2F;UFS 板卡的线刷救援。目标是形成可复用的诊断与操作方法，不把一次尚未完成的救援包装成成功案例。适用于">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-12-10T04:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.050Z">
+<meta property="article:author" content="BravestSnail">
+<meta property="article:tag" content="Android">
+<meta property="article:tag" content="RK3576">
+<meta property="article:tag" content="UFS">
+<meta property="article:tag" content="刷机">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘",
+  "url": "https://bravestsnail.github.io/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-12-10T04:00:00.000Z",
+  "dateModified": "2026-12-24T07:24:41.050Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">RK 板卡 USB 线刷救板指南与 RK3576 UFS 实战复盘</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-10T04:00:00.000Z" title="发表于 2026-12-10 12:00:00">2026-12-10</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.050Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/">note</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/">Android</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/%E6%9D%82%E9%A1%B9/">杂项</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><p>适用：Rockchip Android 线刷与故障救援。整理日期：2026-12-10。案例结果：恢复引导链及 Recovery，正常 Android 启动未完成；用户已要求暂停。</p>
+<h1 id="1-本次结论与适用范围"><a href="#1-本次结论与适用范围" class="headerlink" title="1 本次结论与适用范围"></a>1 本次结论与适用范围</h1><p>本文整理于 2026-12-10，基于 2026-12-09 本机 RK3576&#x2F;UFS 板卡的线刷救援。目标是形成可复用的诊断与操作方法，不把一次尚未完成的救援包装成成功案例。适用于 Rockchip Android 板卡的 USB 线刷与串口辅助诊断；具体 Loader、存储布局、命令参数和固件必须按目标板确认。</p>
+<p>本次已从 Maskrom 推进到 SPL、U-Boot、Linux 和 Recovery。修正 4KB GPT 后解决了早期分区表无法识别的问题；重新补写 super 后，观察窗口内未再出现原来的 dm-verity corruption，但正常 Android 仍因 init 早期退出而重启。用户要求暂停后，未继续刷写或重启。最终结论：恢复了引导链和 Recovery，尚未完成正常系统救援；硬件、固件兼容性及写入问题仍需继续区分。</p>
+<table>
+<thead>
+<tr>
+<th>验收层级</th>
+<th>本次结果</th>
+<th>能说明什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>USB 下载通信</td>
+<td>已建立，过程中发生过掉线</td>
+<td>可以进入下载流程，不能据此排除线材、供电等问题</td>
+</tr>
+<tr>
+<td>Loader 与 GPT</td>
+<td>IDB 小范围回读一致；4KB GPT 修正生效</td>
+<td>已越过原先的 SPL&#x2F;GPT 阻塞点</td>
+</tr>
+<tr>
+<td>系统分区写入</td>
+<td>97 个 RAW&#x2F;FILL 块完成，4,583,690,240 字节</td>
+<td>有完整写入记录，未完成设备端全分区哈希校验</td>
+</tr>
+<tr>
+<td>Recovery</td>
+<td>已启动</td>
+<td>恢复环境可运行，不等于正常 Android 可用</td>
+</tr>
+<tr>
+<td>正常 Android</td>
+<td>未通过；init exitcode&#x3D;0x00007f00</td>
+<td>不能宣称救板完成</td>
+</tr>
+<tr>
+<td>重启稳定性与显示触控</td>
+<td>未完成最终验收</td>
+<td>后续恢复工作仍需验证</td>
+</tr>
+</tbody></table>
+<p>数据影响：固件原带的 misc 包含 boot-recovery &#x2F; –wipe_all，首次 Recovery 已记录 Formatting &#x2F;data 和 Data wipe complete，用户数据已清除。这是实际发生的结果。后续改为仅进入 Recovery 的启动标志，不再携带清除请求。</p>
+<h1 id="2-分清运行模式与两条连接的职责"><a href="#2-分清运行模式与两条连接的职责" class="headerlink" title="2 分清运行模式与两条连接的职责"></a>2 分清运行模式与两条连接的职责</h1><p>串口负责观察和控制，USB 数据线负责 Rockusb 下载。串口有日志不代表 USB 下载通道存在；USB 没有 ADB 也不代表板卡已损坏。所谓 touch 线只有在该硬件路由接到 SoC 的 USB Device&#x2F;OTG 下载接口时才能线刷，需要结合板卡原理图、路由控制和 USB 枚举确认。</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>识别依据</th>
+<th>下一步</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Maskrom</td>
+<td>工具枚举报告 Maskrom；通常尚无完整系统</td>
+<td>使用与 SoC、DDR、存储匹配的 RAM Loader 建立下载能力</td>
+</tr>
+<tr>
+<td>Loader &#x2F; Rockusb</td>
+<td>工具报告 Loader，且可读取芯片与存储信息</td>
+<td>确认容量和扇区语义后，执行兼容的固件写入</td>
+</tr>
+<tr>
+<td>U-Boot 控制台</td>
+<td>串口出现 &#x3D;&gt; 提示符</td>
+<td>仅使用 U-Boot 命令；不要运行 Android shell 的封装命令</td>
+</tr>
+<tr>
+<td>Recovery</td>
+<td>日志明确进入 Recovery，可能没有 ADB&#x2F;可用控制台</td>
+<td>读取恢复日志和分区状态；避免误带 wipe 请求</td>
+</tr>
+<tr>
+<td>正常 Android</td>
+<td>可执行 shell，sys.boot_completed&#x3D;1，关键服务稳定</td>
+<td>验证界面、触控、重启和身份信息</td>
+</tr>
+</tbody></table>
+<p>本次识别到 VID:PID&#x3D;2207:350e、RK3576 和 Micron UFS 约 244040 MB。不能把此前其他板卡的 RK3588、波特率或串口路径套到本板。不同工具给同一设备显示的 LocationID 可能不同，本次两个工具分别显示 2142 和 202，应结合唯一枚举、USB 拓扑和芯片信息确认。</p>
+<p>退出 Maskrom 不一定需要全量重刷：匹配的 RAM Loader 可能提供重新初始化存储或引导的机会；但如果持久引导数据已损坏，简单 reset 仍会回到 Maskrom。只进入 Loader 的设备也不应默认清空存储。按损坏范围选择最小修复。</p>
+<h1 id="3-写入前先确认目标、镜像和数据影响"><a href="#3-写入前先确认目标、镜像和数据影响" class="headerlink" title="3 写入前先确认目标、镜像和数据影响"></a>3 写入前先确认目标、镜像和数据影响</h1><p>先记录目标芯片、板型、DDR、存储类型、容量、USB 拓扑和已有启动日志。多个目标连接时必须明确选择器，不能凭“第一个设备”执行刷写。串口波特率应来自已知配置或清晰可读日志，不能把主机支持的波特率列表当作设备速率探测。</p>
+<p>将 U 盘上的固件复制到稳定的本地磁盘，记录来源、字节数和 SHA-256。解析镜像头核对 SoC，再核对板型、客户配置、DDR&#x2F;存储 Loader、签名链和分区布局；SoC 相同不是固件兼容的充分条件。镜像内 MD5&#x2F;打包校验用于检查损坏，不能替代可信来源和机型兼容性判断。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">shasum -a 256 /path/to/update.img</span><br><span class="line"><span class="built_in">wc</span> -c /path/to/update.img</span><br><span class="line">rkdeveloptool ld</span><br></pre></td></tr></table></figure>
+
+<p>先区分整包 update.img、包含 update.img 的 ZIP，以及 parameter + 分区镜像的分包。解压失败、找不到镜像或清单不完整时应停止；不要把 ZIP 当成 update.img 继续刷。分包必须保留 package-file&#x2F;parameter 的来源与布局信息，不能按文件名字母顺序写入。</p>
+<p>检查 misc&#x2F;recovery 命令、userdata 镜像及升级脚本是否自动格式化。目标若包括保留数据，需先确定可行的备份与修复路径；全量刷机或 –wipe_all 会改变这一前提。Loader、校准、密钥、SN 和 vendor storage 不能被当作普通可丢弃分区。</p>
+<p>固定工具版本和来源。macOS 可使用供应商兼容的 upgrade_tool；需要原生工具时，从官方 rkdeveloptool 源码构建并保留 commit。本次构建版本为 304f073752fd25c854e1bcf05d8e7f925b1f4e14，能完成指定 LBA 的写入；这不代表该版本自动支持所有新 Loader、UFS GPT 或所有子命令。</p>
+<h1 id="4-通用救板流程与标准刷写路径"><a href="#4-通用救板流程与标准刷写路径" class="headerlink" title="4 通用救板流程与标准刷写路径"></a>4 通用救板流程与标准刷写路径</h1><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">识别唯一目标与模式</span><br><span class="line">  → 确认固件、数据影响、工具能力</span><br><span class="line">  → Maskrom 时加载匹配 RAM Loader</span><br><span class="line">  → 重新枚举并核对芯片/存储信息</span><br><span class="line">  → 写入兼容的整包，或按确认后的布局写分包</span><br><span class="line">  → 校验持久 Loader、GPT 和有效数据</span><br><span class="line">  → 重启观察 SPL → U-Boot → Linux → Android</span><br><span class="line">  → 验证 boot_completed、关键服务和再次启动</span><br></pre></td></tr></table></figure>
+
+<p>能使用经验证的供应商整包流程时，优先使用整包，减少人工计算地址。以下是命令形态示例，不是可直接复制的自动救援脚本；执行前应先查看本机工具帮助，确认目标选择和镜像兼容性。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">upgrade_tool -h</span><br><span class="line">upgrade_tool ld</span><br><span class="line"><span class="comment"># 仅在目标、版本和整包路径均确认后执行：</span></span><br><span class="line">upgrade_tool uf /path/to/update.img</span><br></pre></td></tr></table></figure>
+
+<p>Maskrom 下需要匹配的 DDR&#x2F;USBplug RAM Loader。DownloadBoot 成功后，USB 可能重新枚举，应重新打开设备并读取芯片、存储信息，不能继续复用失效的句柄。若已能读取存储，通常应继续写入，不要因工具依然显示特殊模式就重复 DownloadBoot。本次旧 macOS 工具的 UF&#x2F;UL 路径出现过重复下载或重新枚举衔接失败，不能把这套行为泛化到所有版本。</p>
+<p>串口只由一个进程持有。已有 serialmux daemon 时，不要同时打开 picocom 或另建原始串口读取器。Android&#x2F;Linux shell 中可以使用结构化 exec；U-Boot 中使用交互 shell，直接输入设备支持的命令，Ctrl-] 只断开本地终端。结构化 exec 会发送 shell 包装内容，并可能在超时恢复时发出 Ctrl-C；本次曾因此中断 U-Boot 自动启动，必须避免重演。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">sm --host <span class="built_in">local</span> status</span><br><span class="line">sm --host <span class="built_in">local</span> logs -f</span><br><span class="line">sm --host <span class="built_in">local</span> shell</span><br><span class="line"><span class="comment"># 仅在明确看到 U-Boot 的 =&gt; 后，根据 help 使用命令。</span></span><br><span class="line"><span class="comment"># 本次已确认 UFS 对应 scsi 0，才使用：</span></span><br><span class="line"><span class="comment"># rockusb 0 scsi 0</span></span><br></pre></td></tr></table></figure>
+
+<p>发生 USB 掉线、Test Device Fail、异常退出或无进度时，先停写并检查最新 USB 枚举和串口输出。先判断设备是否重新枚举、下载程序是否仍在运行，再决定重新打开、重进下载模式或让用户断电重上电。不要盲目无限重试，也不要在用户不知情时反复断电。</p>
+<h1 id="5-UFS-的-4KB-GPT：本次最关键的兼容问题"><a href="#5-UFS-的-4KB-GPT：本次最关键的兼容问题" class="headerlink" title="5 UFS 的 4KB GPT：本次最关键的兼容问题"></a>5 UFS 的 4KB GPT：本次最关键的兼容问题</h1><p>本次 UFS 的原始块大小为 4096 字节，但 Rockusb 工具传输使用 512 字节逻辑扇区。两种单位同时存在：工具 wl&#x2F;rl 的地址不能直接当成 GPT 内的 LBA；GPT 的主头、备份头和分区边界必须采用设备引导代码实际使用的块大小。只看到容量打印为“总扇区数 × 512”就生成 512 字节 GPT，会导致引导失败。</p>
+<p>Rockchip 的 f_rockusb.c 在 rawblksz&#x3D;4096 时将 FlashInfo manufacturer 字段设置为 208，即 0xD0，供工具生成 4KB GPT；part_efi.c 也按 rawblksz 处理 GPT。这个字段在此处具有协议含义，不能只当作 UFS 厂商编号。参考源码只能帮助解释机制，现场仍要核对目标固件的实际实现。</p>
+<p>本次旧工具写出的 512 字节 GPT 在主机上能通过自身 CRC 检查，却仍被 SPL 判为无效。改成 4KB 主备 GPT，保持分区字节起点不变后，板卡才越过 GPT&#x2F;SPL 并启动内核。因此“CRC 正确”与“目标设备能识别”是两个验收条件。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">byte_offset = lba512 * 512</span><br><span class="line">lba4k = byte_offset / 4096</span><br><span class="line"><span class="comment"># 转换前必须确认所有边界可按 4096 对齐；分区结束使用包含式范围。</span></span><br><span class="line"><span class="comment"># 换算：last4k = (byte_end_exclusive / 4096) - 1</span></span><br></pre></td></tr></table></figure>
+
+<p>需要修复时，先保存有效 GPT 和存储容量证据，核对主&#x2F;备表的 header CRC、entry-array CRC、互指 LBA、可用区及尾部分区边界。保持 GUID、类型、属性和实际分区字节位置；必要时调整尾部 userdata 以给备份表留空间，不能只改主表或做机械除以 8。本次按先备份表、后主表写入，主表回读一致，随后实际启动验证生效。</p>
+<p>本次容量为 499,793,920 个 512 字节扇区，对应 62,474,240 个 4KB 块；这些数值以及 LBA&#x3D;64 等地址仅是本板记录，禁止复制到其他容量或布局的设备。4KB GPT 修复属于已有存储信息支持下的专项操作，不应成为每块 RK 板的固定步骤。</p>
+<h1 id="6-分包、Sparse-大镜像与持久-Loader"><a href="#6-分包、Sparse-大镜像与持久-Loader" class="headerlink" title="6 分包、Sparse 大镜像与持久 Loader"></a>6 分包、Sparse 大镜像与持久 Loader</h1><p>分包写入应从 parameter&#x2F;GPT 建立显式清单，逐项记录镜像、起始字节、工具 LBA、实际长度、展开长度和槽位。注意 boot_a&#x2F;boot_b、uboot_a&#x2F;uboot_b、vbmeta、vendor_boot、init_boot、dtbo 与动态分区之间的关系；不要混用不同版本或不同签名的分区。</p>
+<p>本次 super.img 文件为 4,568,360,260 字节，Android Sparse 展开后为 16 GiB。文件大小与展开大小完全不同，镜像还超过 4 GiB，工具的长度与 seek 路径必须能正确处理。不能把 Sparse 文件按普通原始镜像直接写到 super 起点，也不能只看工具打印 Download image ok。旧 macOS 工具报告成功后正常启动仍校验失败，但其具体缺陷位置没有完成源码级确认，不能直接断言一定是 32 位溢出。</p>
+<p>Sparse 需解析头和块表：RAW 写入原始数据；FILL 按 4 字节模式展开；DONT_CARE 只推进输出地址，是否清零取决于具体刷写与校验要求，不能将其误当成 RAW；如存在 CRC32 块，应按格式处理。所有计算基于展开偏移，写入范围不得超出目标分区。</p>
+<p>本次为避开不确定的整包&#x2F;大文件路径，解析 106 个 Sparse 块，将 97 个 RAW&#x2F;FILL 块逐项展开为不超过 64 MiB 的临时原始块，再通过原生 rkdeveloptool wl 写入确认后的 LBA512。DONT_CARE 跳过。发生掉线后，从失败块开头重写并继续，没有跳过半写入的块；最终记录完成 4,583,690,240 字节有效数据。64 MiB 是本次选择，不是设备通用的最大传输长度。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 仅在已生成并审核当前板的写入清单后使用：</span></span><br><span class="line">rkdeveloptool wl &lt;lba512_from_plan&gt; &lt;raw_chunk.bin&gt;</span><br><span class="line"><span class="comment"># 仅对确认可有效读取的地址执行回读：</span></span><br><span class="line">rkdeveloptool rl &lt;lba512_from_plan&gt; &lt;sector_count512&gt; &lt;readback.bin&gt;</span><br></pre></td></tr></table></figure>
+
+<p>在有可靠连线和明确目标映射时，块完成记录可用于同一次救援的续写。重新上电、换板、换镜像、变更布局或无法确认块持久性时，必须重新核对，而不是仅依据主机进度文件自动续传。写入 ACK 仍不等于全量设备端哈希通过。</p>
+<p>RAM Loader 可通信不代表上电后能启动：还要检查持久 IDB&#x2F;Loader。本次打包 Loader 包含 FlashHead、FlashBoost、FlashData、FlashBoot 四个条目；所构建 rkdeveloptool 的 ul 路径并不能直接正确处理这个新格式，因此没有直接套用旧式三段合并。经核对 RKNS 头、条目偏移、解密标志与各段 SHA-256 后，才构造 idbloader 并小范围回读。这个格式专项处理不是通用生成配方。</p>
+<p>部分 UFS Rockusb 实现对特定地址的 Loader 写入还会同步到 UFS BootA。应结合对应源码和实际设备核对，不要擅自用主机 dd 替代，也不要在没有依据时重写整个存储头部。</p>
+<h1 id="7-验证方法：避免三种假成功与假失败"><a href="#7-验证方法：避免三种假成功与假失败" class="headerlink" title="7 验证方法：避免三种假成功与假失败"></a>7 验证方法：避免三种假成功与假失败</h1><p>第一种假成功是把刷写工具退出码 0 或 100% 当作救板成功。本次就出现工具提示 Download image ok 后 Android 仍校验失败。至少应分别记录下载通信、写入结果、持久引导、Recovery&#x2F;Android 启动与稳定性，不要合并成一个“成功”。</p>
+<p>第二种假失败是把超范围 Rockusb 回读的全 0xCC 当作存储损坏。核对到的 Rockchip rockusb.c 在请求结束地址超过 RKUSB_READ_LIMIT_ADDR 时会填充 0xCC 并返回读取成功；对应宏为 32 × 2048 个 512 字节扇区，即 32 MiB。本次 super 和 misc 的这类回读不能用于比较真实存储内容。此行为与目标实现有关，不能推导为所有 Rockchip 工具都只允许读取 32 MiB。</p>
+<p>验证回读是否有效，应先在确认可读的小范围比较随机性和已知内容，再看限制边界。需要校验被限制的分区时，选择实际可用的 Linux&#x2F;Recovery 块设备读取、设备端哈希或其他已验证的读取路径；若没有有效路径，应明确标注“只验证写入 ACK&#x2F;未全量回读”。不要把 0xCC 对照结果写成有效的备份。</p>
+<p>第三种假成功是看到内核或 Recovery 就结束。只有明确处于 Android shell 时，才运行以下检查；Recovery 里的 getprop 也可能有型号和版本，但不代表正常 Android Framework 已经启动。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">sm --host <span class="built_in">local</span> shell <span class="string">&#x27;getprop sys.boot_completed; getprop ro.bootmode; getprop ro.build.fingerprint; cat /proc/uptime; pidof system_server&#x27;</span></span><br><span class="line"><span class="comment"># 若 ADB 已确认连接到目标：</span></span><br><span class="line">adb -s &lt;serial&gt; shell getprop sys.boot_completed</span><br></pre></td></tr></table></figure>
+
+<p>完整验收还应核对产品身份和槽位、system_server&#x2F;桌面稳定性、显示触控以及持续日志中是否出现 panic、verity 错误或循环重启。最后做一次受控重启；需要证明断电自启动时，再安排冷启动。本次未通过正常系统和最终稳定性验收，不能宣称已完成救援。</p>
+<h1 id="8-如何区分软件、写入与硬件问题"><a href="#8-如何区分软件、写入与硬件问题" class="headerlink" title="8 如何区分软件、写入与硬件问题"></a>8 如何区分软件、写入与硬件问题</h1><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>目前能支持的判断</th>
+<th>下一项能缩小范围的验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>SPL 报 GPT 无效</td>
+<td>可能是表损坏或扇区语义不匹配；本次有 4KB 修复证据</td>
+<td>核对存储 raw block size、GPT 实际位置和 CRC，再观察启动</td>
+</tr>
+<tr>
+<td>dm-verity corruption</td>
+<td>校验读到的内容不符；来源可能包括镜像、布局、写入或读取异常</td>
+<td>可信镜像与目标匹配，进行有效设备端校验，不先关闭校验</td>
+</tr>
+<tr>
+<td>init 退出，exitcode&#x3D;0x00007f00</td>
+<td>早期用户态失败；仅凭退出值不能断言硬件坏或某个库缺失</td>
+<td>在恢复环境取 pstore、init&#x2F;linker&#x2F;挂载日志，并核对整套镜像一致性</td>
+</tr>
+<tr>
+<td>USB 下载中掉线</td>
+<td>可能涉及供电、数据线、转接器、USB 路由或下载程序</td>
+<td>固定其他条件，换已验证线材&#x2F;接口，记录重新枚举时间与串口</td>
+</tr>
+<tr>
+<td>I2C&#x2F;GPIO&#x2F;显示锁定错误</td>
+<td>可能是外设缺失、硬件差异或配置不匹配；不能单条日志定性</td>
+<td>核对板型、客户配置和外设连接，再做同硬件对照</td>
+</tr>
+<tr>
+<td>多次同地址有效回读不稳定</td>
+<td>若读路径无填充限制，才支持进一步怀疑存储&#x2F;供电</td>
+<td>在稳定电源和已验证工具上重复小范围校验，保留差异证据</td>
+</tr>
+</tbody></table>
+<p>后续优先恢复一条能读真实块内容和 pstore 的路径，再核对当前镜像是否适配本板及客户配置。如果允许更换固件，用同板已验证的完整镜像做对照，尽量一次只改变一个变量。硬件问题不能由“还能进 Recovery”排除，也不能由“ADB 不出现”或一次 USB 掉线直接认定。</p>
+<p>暂停边界：重复失败但没有新证据、目标身份不明确、镜像不匹配、Loader&#x2F;分区语义未确认、需要现场重上电或用户要求暂停时，停止后续写入。保留当前模式、最近一次命令、日志偏移和已完成范围。本次已经按用户要求停在 Recovery；本文总结不构成继续操作设备的授权。</p>
+<h1 id="9-本次证据与复用范围"><a href="#9-本次证据与复用范围" class="headerlink" title="9 本次证据与复用范围"></a>9 本次证据与复用范围</h1><p>固件来源：&#x2F;Volumes&#x2F;LISHANGYONG&#x2F;update.img。大小 4,881,611,395 字节。SHA-256：ec2376a71a9ebbfdf228c22305de339b478bc2bd977ebd508c3b3c395933dd77。内层包校验期望&#x2F;计算 MD5 均为 f3a358d910062111ff19ab7501dffa1d；供应商解包检查通过。</p>
+<p>持久 IDB 本次写入和有效回读 SHA-256 均为 9ade9a668795a2a228d8591a6c0d0f917607d43bbfcdc54ae7d64fa31fd9f74a；另有 uboot 起始 32KiB 的小范围校验一致。这些记录仅证明各自范围，不代表所有分区已验证。</p>
+<p>rewrite-super.py &#x2F; resume-super.py、原始 LBA、GPT&#x2F;IDB 二进制及临时镜像均为本板专项材料，不作为通用刷机工具发布。可复用的是确认单位、校验有效性、记录块范围、按启动阶段诊断和如实验收的方法。文档记录截至用户暂停时；本次整理未重新连接或操作设备。</p>
+<p>以下为机制核对的一手源码。next-dev 为可变分支，复现时应固定与目标固件匹配的版本；公开源码能解释现象，但不能替代设备侧证据。</p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/rkdeveloptool">Rockchip rkdeveloptool 官方仓库</a></p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/rkdeveloptool/tree/304f073752fd25c854e1bcf05d8e7f925b1f4e14">本次构建的 rkdeveloptool 源码快照</a></p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/u-boot/blob/next-dev/drivers/usb/gadget/f_rockusb.c">Rockchip FlashInfo 的 4KB GPT 标志</a></p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/u-boot/blob/next-dev/cmd/rockusb.c">Rockusb 读限制与 UFS BootA 写入</a></p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/u-boot/blob/next-dev/include/rockusb.h">读取限制常量所在头文件</a></p>
+<p><a target="_blank" rel="noopener" href="https://github.com/rockchip-linux/u-boot/blob/next-dev/disk/part_efi.c">Rockchip GPT 的 rawblksz 处理</a></p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/">https://bravestsnail.github.io/2026/12/10/note/Android/%E6%9D%82%E9%A1%B9/RK%20%E6%9D%BF%E5%8D%A1%20USB%20%E7%BA%BF%E5%88%B7%E6%95%91%E6%9D%BF%E6%8C%87%E5%8D%97%E4%B8%8E%20RK3576%20UFS%20%E5%AE%9E%E6%88%98%E5%A4%8D%E7%9B%98/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/RK3576/">RK3576</a><a class="post-meta__tags" href="/tags/UFS/">UFS</a><a class="post-meta__tags" href="/tags/%E5%88%B7%E6%9C%BA/">刷机</a></div><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/" title="APEX 工作原理：从文件结构到安装、挂载与升级"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">APEX 工作原理：从文件结构到安装、挂载与升级</div></div><div class="info-2"><div class="info-item-1">适用对象：具备 Android 应用或系统开发基础，希望理解 APEX 更新机制的工程师。实现范围：Android 15、支持原生可更新 APEX 的设备；安全前提为 user 版本、SELinux Enforcing、启动信任链正常。核对日期：2026-12-03。 本文沿一个配置模块的生命周期展开：构建服务器生成 .apex，设备接收安装，重启后建立只读挂载，消费者读取新版本。最后将这条原生链路与我们正在使用的客户配置 bind 发布方案对应起来。文中的 v1、v2 为讲解用的简化版本，不是实际发布号。  💡 **先记住三个区别：**APEX 文件是「装着文件系统镜像的安装容器」；安装 ready 只代表已准备好下次启动应用；挂载到 &#x2F;apex 不等于自动覆盖 &#x2F;vendor&#x2F;etc 或 &#x2F;system&#x2F;etc。  为什么 Android 需要 APEX普通 APK 的安装和运行围绕应用模型设计。系统底层模块却可能包含 native 库、可执行程序、运行时或需要在 PackageManager 启动前可用的数据。把这些内容放...</div></div></div></a><a class="pagination-related" href="/2026/12/03/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/%E9%85%8D%E7%BD%AE%E6%96%87%E4%BB%B6%E7%8B%AC%E7%AB%8B%20OTA%EF%BC%9A%E5%9B%9B%E7%A7%8D%E6%96%87%E4%BB%B6%E4%BA%A4%E4%BB%98%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E8%AE%A4%E8%AF%81%E8%BE%B9%E7%95%8C/" title="配置文件独立 OTA：四种文件交付方案对比与认证边界"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">配置文件独立 OTA：四种文件交付方案对比与认证边界</div></div><div class="info-2"><div class="info-item-1">技术评审稿｜2026-12-03｜证据范围：截至 2026-12-02 的 Android 15 源码核对及本机 GTS 15371314 静态审查。 结论与评审前提platform_config 生成的配置和资源已进入系统分区；APK 全家桶更新后，这些文件仍可能停留在出厂版本。本次比较四种交付方式，目标是独立更新客户配置，并尽量保持存量读取方兼容。 当前建议：已有文件采用只读 bind mount，新增限定在预建客户专有目录。只读 OverlayFS 保留为候选，不能用「xattr 与 CTS 冲突」直接否决。 该建议基于本期接受专有目录新增、实际更新文件数量有限。现有证据没有证明 bind mount 或只读 OverlayFS 本身必然导致 CTS&#x2F;GTS 失败；两者均未完成本轮目标固件的完整认证验收，不能标为「已满足 EDLA」。  系统前提：正式 user、SELinux Enforcing，保持 Verified Boot 和原生 APEX 校验；不得依赖 adb root、disable-verity 或 permissive。 业务范围：客户配置、模型...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">RK3576（Android 16）端侧大模型实测与落地选型总结</div></div><div class="info-2"><div class="info-item-1"> 📌 核心结论：在 RK3576（16 GB LPDDR4X-4224，Android 16，RKNPU v0.9.8，rknn-llm v1.3.1）上，综合首字延迟（TTFT）、流式吐字速度与回答准确度，真正进入日常可用区间的模型为 Qwen3-1.7B（纯文本主力）与 Qwen3-VL-2B（多模态识屏）。两模型均推荐采用 w4a16_g128 量化，双模型常驻仅占约 4.3 GB 内存；性能提升最有效的抓手是推理期锁频 + 禁用 cpuidle（+18%～24%）与System Prompt Cache（TTFT 压至 0.5 秒级）。  一、测试环境与前置核验要点本次验证围绕教育交互大屏离线智能交互场景展开，在真实量产级 RK3576 Android 16 硬件上完成了从模型导出、交叉编译到端到端性能与质量的全链路实测。实机环境为 rk3576 / edu_v2，系统为 Android 16（SDK 36，userdebug），配备 16 GB LPDDR4X-4224 内存与 96 GB 可用 /data 分区，内核 RKNPU 驱动版本为 v0.9.8，推理框架采...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</div></div><div class="info-2"><div class="info-item-1">适用平台：Android 17（AOSP &#x2F; MTK AIoT8391，Kernel 6.1，SELinux Enforcing）适用场景：在商用 &#x2F; 自研 Android 板上开启 AOSP AVF（Android Virtualization Framework）与原生 Linux Terminal（VmTerminalApp &#x2F; Debian VM），及跨应用安全复用单 VM 沙箱参考分支：temp/terminal-avf-enable（系统开启最小改动，3 仓）、temp/deepharness-vm-host（可选扩展：跨应用单 VM 宿主服务） 1. 背景与 AOSP AVF 能力链路1.1 普通非受保护 VM 与 pKVM 受保护 VM 的区别AOSP 的 Android Virtualization Framework（AVF）将虚拟机能力显式划分为**非受保护虚拟机（Non-Protected VM）与受保护虚拟机（Protected VM，即 pKVM）**两类。二者在内核隔离级别、引导参数与系统能力位上完全解耦，由 Virtu...</div></div></div></a><a class="pagination-related" href="/2025/07/19/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/%E5%A4%9A%E7%AA%97%E5%8F%A3%E4%B8%8B%20GMS%20%E5%BA%94%E7%94%A8%E5%85%B3%E9%97%AD%E5%BC%82%E5%B8%B8%E9%97%AE%E9%A2%98%E8%A7%A3%E5%86%B3%E8%BF%87%E7%A8%8B%E6%80%BB%E7%BB%93/" title="多窗口下 GMS 应用关闭异常问题解决过程总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-19</div><div class="info-item-2">多窗口下 GMS 应用关闭异常问题解决过程总结</div></div><div class="info-2"><div class="info-item-1">问题描述Jira工单： SYSTEMOS-194629标题： 【Optoma_box_edla_sa12_多窗口】多窗口下，某些gms谷歌应用点击关闭异常状态： 已解决优先级： 中   问题现象 在多窗口模式下，某些谷歌应用（如Safety、Calendar、Drive、Google TV、Keep Notes等）点击关闭按钮时异常 需要点击多次才能关闭应用 关闭操作有明显的延迟  操作步骤 系统开启多窗口模式 打开某些谷歌应用（如：safety，calendar，drive，google tv，keep notes） 尝试关闭谷歌应用  实际结果 点击关闭貌似无效，需要点击多次  期望结果 正常关闭应用  原始Jira分析过程第一步：系统事件日志分析查看系统事件日志发现，从AMS完成销毁Activity到WMS销毁Task之间有4s的间隔。  第二步：日志打印对比分析添加日志打印对比： 正常快速关闭的应用：异常的GMS应用： 日志可以发现异常的GMS应用没有立即关闭的原因是在执行动画，可能是应用退出动画。 第三步：断点调试分析断点调试发现： Safety关闭时有两个Activi...</div></div></div></a><a class="pagination-related no-desc" href="/2022/08/25/posts/Handler/" title="Handler"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2022-08-25</div><div class="info-item-2">Handler</div></div></div></a><a class="pagination-related" href="/2026/09/15/note/Android/Framework/Android%20Frozen%20App%20%E5%9B%9E%E8%B0%83%E7%A7%AF%E5%8E%8B%E4%B8%8E%E6%9C%80%E8%BF%91%E4%BB%BB%E5%8A%A1%E7%8A%B6%E6%80%81%E5%A4%B1%E7%9C%9F%EF%BC%9A%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90%E5%8F%8A%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/" title="Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-15</div><div class="info-item-2">Android Frozen App 回调积压与最近任务状态失真：问题分析及解决方案</div></div><div class="info-2"><div class="info-item-1"> 📌 **核心结论：**这不是第三方应用自身故障，而是 system_server 向已冻结 Launcher&#x2F;OSPIP 持续发送 oneway Binder 回调，导致异步事务积压、投递失败或接收进程被杀；与此同时，Launcher 把增量回调当成缓存正确性的前提，事件一旦丢失就会长期展示过期的最近任务。推荐采用“Launcher 使用入口强制对账 + Framework 对 frozen listener 停止投递”的双层方案，先恢复数据一致性，再从源头消除 Binder 积压。     文档状态 技术分析与方案评审稿，非 AOSP 官方结论    适用读者 Android Framework、Launcher&#x2F;SystemUI、OSPIP&#x2F;PIP 开发人员，技术负责人及测试人员   分析范围 Android 16 项目故障证据、AOSP Binder freezer 规则、Android 16&#x2F;17 frameworks&#x2F;base 源码对照   基线时间 2026-09-15；Android 17 对照分支 rk3588...</div></div></div></a><a class="pagination-related" href="/2025/07/09/note/Android/%E6%9D%82%E9%A1%B9/Gradle/Android%20%E9%A1%B9%E7%9B%AE%E5%8D%87%E7%BA%A7%20AGP%208%20%E8%B8%A9%E5%9D%91%E8%AE%B0%E5%BD%95/" title="Android 项目升级 AGP 8 踩坑记录"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-09</div><div class="info-item-2">Android 项目升级 AGP 8 踩坑记录</div></div><div class="info-2"><div class="info-item-1">前言AGP8引入了许多破坏性更改，导致升级问题很多https://developer.android.com/build/releases/past-releases/agp-8-0-0-release-notes  通用适配文档  AspectJx插件放弃维护替代方案  采用其他开源维护者fork的分支 – https://github.com/wurensen/gradle_plugin_android_aspectjx 替换其他方案：AndroidAOP,Hilt…. 放弃AspectJx，移除AspectJx代码 Android 项目放弃了Aspect了， 基于几点考虑：1、新的AspectJx、AndroidAOP都是个人维护的开源项目， 项目稳定性存疑；2、官方Hilt、Dagger更侧重于依赖注入，而不是切面，并不好迁移；3、Android 项目使用AspectJx用于实现方法Log捕获，替换成本较低    ButterKnife升级后异常 Cause: superclass access check failed: class butterknife.compil...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#1-%E6%9C%AC%E6%AC%A1%E7%BB%93%E8%AE%BA%E4%B8%8E%E9%80%82%E7%94%A8%E8%8C%83%E5%9B%B4"><span class="toc-number">1.</span> <span class="toc-text">1 本次结论与适用范围</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#2-%E5%88%86%E6%B8%85%E8%BF%90%E8%A1%8C%E6%A8%A1%E5%BC%8F%E4%B8%8E%E4%B8%A4%E6%9D%A1%E8%BF%9E%E6%8E%A5%E7%9A%84%E8%81%8C%E8%B4%A3"><span class="toc-number">2.</span> <span class="toc-text">2 分清运行模式与两条连接的职责</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#3-%E5%86%99%E5%85%A5%E5%89%8D%E5%85%88%E7%A1%AE%E8%AE%A4%E7%9B%AE%E6%A0%87%E3%80%81%E9%95%9C%E5%83%8F%E5%92%8C%E6%95%B0%E6%8D%AE%E5%BD%B1%E5%93%8D"><span class="toc-number">3.</span> <span class="toc-text">3 写入前先确认目标、镜像和数据影响</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#4-%E9%80%9A%E7%94%A8%E6%95%91%E6%9D%BF%E6%B5%81%E7%A8%8B%E4%B8%8E%E6%A0%87%E5%87%86%E5%88%B7%E5%86%99%E8%B7%AF%E5%BE%84"><span class="toc-number">4.</span> <span class="toc-text">4 通用救板流程与标准刷写路径</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#5-UFS-%E7%9A%84-4KB-GPT%EF%BC%9A%E6%9C%AC%E6%AC%A1%E6%9C%80%E5%85%B3%E9%94%AE%E7%9A%84%E5%85%BC%E5%AE%B9%E9%97%AE%E9%A2%98"><span class="toc-number">5.</span> <span class="toc-text">5 UFS 的 4KB GPT：本次最关键的兼容问题</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#6-%E5%88%86%E5%8C%85%E3%80%81Sparse-%E5%A4%A7%E9%95%9C%E5%83%8F%E4%B8%8E%E6%8C%81%E4%B9%85-Loader"><span class="toc-number">6.</span> <span class="toc-text">6 分包、Sparse 大镜像与持久 Loader</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#7-%E9%AA%8C%E8%AF%81%E6%96%B9%E6%B3%95%EF%BC%9A%E9%81%BF%E5%85%8D%E4%B8%89%E7%A7%8D%E5%81%87%E6%88%90%E5%8A%9F%E4%B8%8E%E5%81%87%E5%A4%B1%E8%B4%A5"><span class="toc-number">7.</span> <span class="toc-text">7 验证方法：避免三种假成功与假失败</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#8-%E5%A6%82%E4%BD%95%E5%8C%BA%E5%88%86%E8%BD%AF%E4%BB%B6%E3%80%81%E5%86%99%E5%85%A5%E4%B8%8E%E7%A1%AC%E4%BB%B6%E9%97%AE%E9%A2%98"><span class="toc-number">8.</span> <span class="toc-text">8 如何区分软件、写入与硬件问题</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#9-%E6%9C%AC%E6%AC%A1%E8%AF%81%E6%8D%AE%E4%B8%8E%E5%A4%8D%E7%94%A8%E8%8C%83%E5%9B%B4"><span class="toc-number">9.</span> <span class="toc-text">9 本次证据与复用范围</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

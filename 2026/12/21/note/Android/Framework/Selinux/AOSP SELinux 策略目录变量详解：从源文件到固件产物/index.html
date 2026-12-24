@@ -1,0 +1,770 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>AOSP SELinux 策略目录变量详解：从源文件到固件产物 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="AOSP 中有多组 SELinux 策略目录变量。它们的区别不只是读取目录不同，更决定了策略属于哪个分区、是否向 vendor 公开，以及在 target files 合并后能否进入最终固件。本文从编译产物出发，梳理这些变量的选择和排查方法。  一、先看终点：固件中的 SELinux 产物烧录到设备上的 SELinux 相关文件，主要分布在 system、system_ext、product、ve">
+<meta property="og:type" content="article">
+<meta property="og:title" content="AOSP SELinux 策略目录变量详解：从源文件到固件产物">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="AOSP 中有多组 SELinux 策略目录变量。它们的区别不只是读取目录不同，更决定了策略属于哪个分区、是否向 vendor 公开，以及在 target files 合并后能否进入最终固件。本文从编译产物出发，梳理这些变量的选择和排查方法。  一、先看终点：固件中的 SELinux 产物烧录到设备上的 SELinux 相关文件，主要分布在 system、system_ext、product、ve">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-12-21T03:10:25.000Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.041Z">
+<meta property="article:author" content="BravestSnail">
+<meta property="article:tag" content="AOSP">
+<meta property="article:tag" content="Android">
+<meta property="article:tag" content="SELinux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "AOSP SELinux 策略目录变量详解：从源文件到固件产物",
+  "url": "https://bravestsnail.github.io/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-12-21T03:10:25.000Z",
+  "dateModified": "2026-12-24T07:24:41.041Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'AOSP SELinux 策略目录变量详解：从源文件到固件产物',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">AOSP SELinux 策略目录变量详解：从源文件到固件产物</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">AOSP SELinux 策略目录变量详解：从源文件到固件产物</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.041Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/">note</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/">Android</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/">Framework</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/Selinux/">Selinux</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><p>AOSP 中有多组 SELinux 策略目录变量。它们的区别不只是读取目录不同，更决定了策略属于哪个分区、是否向 vendor 公开，以及在 target files 合并后能否进入最终固件。本文从编译产物出发，梳理这些变量的选择和排查方法。</p>
+<hr>
+<h2 id="一、先看终点：固件中的-SELinux-产物"><a href="#一、先看终点：固件中的-SELinux-产物" class="headerlink" title="一、先看终点：固件中的 SELinux 产物"></a>一、先看终点：固件中的 SELinux 产物</h2><p>烧录到设备上的 SELinux 相关文件，主要分布在 system、system_ext、product、vendor 和 odm 等分区的 <code>etc/selinux/</code> 目录中：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br></pre></td><td class="code"><pre><span class="line">/system/etc/selinux/</span><br><span class="line">├── plat_sepolicy.cil</span><br><span class="line">├── plat_file_contexts</span><br><span class="line">├── plat_property_contexts / plat_service_contexts / plat_hwservice_contexts</span><br><span class="line">├── mapping/&lt;version&gt;.cil</span><br><span class="line">├── mapping/&lt;version&gt;.compat.cil</span><br><span class="line">└── plat_sepolicy_and_mapping.sha256</span><br><span class="line"></span><br><span class="line">/system_ext/etc/selinux/</span><br><span class="line">├── system_ext_sepolicy.cil</span><br><span class="line">├── system_ext_file_contexts / system_ext_*_contexts</span><br><span class="line">├── mapping/&lt;version&gt;.cil</span><br><span class="line">└── system_ext_sepolicy_and_mapping.sha256</span><br><span class="line"></span><br><span class="line">/product/etc/selinux/</span><br><span class="line">├── product_sepolicy.cil</span><br><span class="line">├── product_file_contexts / product_*_contexts</span><br><span class="line">├── mapping/&lt;version&gt;.cil</span><br><span class="line">└── product_sepolicy_and_mapping.sha256</span><br><span class="line"></span><br><span class="line">/vendor/etc/selinux/</span><br><span class="line">├── vendor_sepolicy.cil</span><br><span class="line">├── vendor_file_contexts / vendor_*_contexts</span><br><span class="line">├── plat_pub_versioned.cil</span><br><span class="line">└── precompiled_sepolicy         ← 可选</span><br><span class="line"></span><br><span class="line">/odm/etc/selinux/</span><br><span class="line">├── odm_sepolicy.cil</span><br><span class="line">├── odm_file_contexts / odm_*_contexts</span><br><span class="line">└── precompiled_sepolicy         ← ODM 存在时可优先放在这里</span><br></pre></td></tr></table></figure>
+
+<p>理解目录变量的关键，就是追踪一个 <code>.te</code> 或 <code>file_contexts</code> 文件经过哪些构建阶段，最终进入哪个分区产物。</p>
+<hr>
+<h2 id="二、一个-te-文件的完整编译路径"><a href="#二、一个-te-文件的完整编译路径" class="headerlink" title="二、一个 .te 文件的完整编译路径"></a>二、一个 <code>.te</code> 文件的完整编译路径</h2><h3 id="2-1-第一段加工-checkpolicy-打包成-conf-每分区一个大文本"><a href="#2-1-第一段加工-checkpolicy-打包成-conf-每分区一个大文本" class="headerlink" title="2.1 第一段加工:checkpolicy 打包成 .conf(每分区一个大文本)"></a>2.1 第一段加工:checkpolicy 打包成 .conf(每分区一个大文本)</h3><p>对最终随设备发布的主要分区策略而言，构建系统会把该层级可见的源文件汇总为对应的主 <code>policy.conf</code>。构建过程还会生成 public、base 和测试用的辅助策略。<br>配方在 <code>system/sepolicy/Android.bp</code>（可在对应版本的 AOSP 源码中核对）:</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">plat_sepolicy.conf       = system/sepolicy/public/**.te</span><br><span class="line">                         + system/sepolicy/private/**.te</span><br><span class="line"></span><br><span class="line">system_ext_sepolicy.conf = 上面全部</span><br><span class="line">                         + SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS/**.te</span><br><span class="line">                         + SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS/**.te</span><br><span class="line"></span><br><span class="line">product_sepolicy.conf    = 上面全部</span><br><span class="line">                         + PRODUCT_PUBLIC/PRIVATE_SEPOLICY_DIRS/**.te</span><br><span class="line"></span><br><span class="line">vendor_sepolicy.conf     = system/sepolicy/public/**.te        ← 只看得到 public!</span><br><span class="line">                         + system_ext/product 的 public 部分</span><br><span class="line">                         + system/sepolicy/vendor/**.te</span><br><span class="line">                         + BOARD_VENDOR_SEPOLICY_DIRS/**.te     ← BOARD_SEPOLICY_DIRS 也在这</span><br><span class="line"></span><br><span class="line">odm_sepolicy.conf        = vendor 全部</span><br><span class="line">                         + BOARD_ODM_SEPOLICY_DIRS/**.te</span><br></pre></td></tr></table></figure>
+
+<p>checkpolicy 对每个 .conf 做类型检查 —— <strong>一个类型定义在两个层级重复出现,<br>或者 vendor 引用了 plat private 的类型,在这里直接编译失败</strong>,这就是<br>“vendor 不能扩展 core domain”的第一道拦截。</p>
+<h3 id="2-2-第二段加工-secilc-翻译成-cil-过滤"><a href="#2-2-第二段加工-secilc-翻译成-cil-过滤" class="headerlink" title="2.2 第二段加工:secilc 翻译成 .cil + 过滤"></a>2.2 第二段加工:secilc 翻译成 .cil + 过滤</h3><p><code>se_policy_cil</code> 模块把 .conf 翻译成 CIL 文本,关键差异:</p>
+<ul>
+<li><code>system_ext_sepolicy.cil</code>:<code>filter_out: [&quot;:plat_sepolicy.cil&quot;]</code> ——<br><strong>把 plat 已有的规则从自己身上减掉</strong>,只留增量,避免设备上重复声明<br>(Android.bp:337);</li>
+<li><code>vendor_sepolicy.cil</code> 走特殊的 <code>se_versioned_policy</code>(Android.bp:440):<br>以 <code>pub_policy.cil</code> 为基座做<strong>版本化</strong> —— vendor 侧引用的平台类型会被<br>改写为带版本的形式,防止 plat 升级后类型语义漂移把 vendor 策略悄悄弄坏。</li>
+</ul>
+<p><code>file_contexts</code> 不会转换成 CIL，但也不是简单的文本拼接。它会经过 m4 预处理、拼接和 <code>checkfc</code> 校验；部分产物还会根据模块配置通过 <code>fc_sort</code> 排序。例如：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">vendor_file_contexts = system/sepolicy/vendor/file_contexts(兼容层)</span><br><span class="line">                      + BOARD_VENDOR_SEPOLICY_DIRS/file_contexts</span><br><span class="line">                      → soc_specific: true → 装入 VENDOR 分区</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-3-第三段加工-merge-阶段-secilc-大合体"><a href="#2-3-第三段加工-merge-阶段-secilc-大合体" class="headerlink" title="2.3 第三段加工:merge 阶段 secilc 大合体"></a>2.3 第三段加工:merge 阶段 secilc 大合体</h3><p>target files 合并阶段的命令通常如下:</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">secilc -m -M <span class="literal">true</span> -G -N -c 30 -o META/combined_sepolicy -f /dev/null \</span><br><span class="line">    SYSTEM/etc/selinux/plat_sepolicy.cil \</span><br><span class="line">    SYSTEM/etc/selinux/mapping/<span class="variable">$&#123;SEPOLICY_VERSION&#125;</span>.cil \</span><br><span class="line">    VENDOR/etc/selinux/vendor_sepolicy.cil \</span><br><span class="line">    VENDOR/etc/selinux/plat_pub_versioned.cil \</span><br><span class="line">    SYSTEM/etc/selinux/mapping/<span class="variable">$&#123;SEPOLICY_VERSION&#125;</span>.compat.cil \</span><br><span class="line">    SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil \</span><br><span class="line">    SYSTEM_EXT/etc/selinux/mapping/<span class="variable">$&#123;SEPOLICY_VERSION&#125;</span>.cil \</span><br><span class="line">    PRODUCT/etc/selinux/product_sepolicy.cil \</span><br><span class="line">    PRODUCT/etc/selinux/mapping/<span class="variable">$&#123;SEPOLICY_VERSION&#125;</span>.cil</span><br></pre></td></tr></table></figure>
+
+<p>在 framework&#x2F;vendor 分离构建中，需要特别注意每个输入的来源路径 —— <strong>SYSTEM&#x2F;SYSTEM_EXT&#x2F;PRODUCT 的 cil 来自 framework 树<br>的 target files,VENDOR 的 cil 来自 vendor 树 的 target files</strong>。<br>具体输入数量与顺序会随 Android 版本和产品配置变化；ODM、compat 和 genfs CIL 等都可能是可选输入。链接后的二进制策略会由 <code>init</code> 加载，也可以在构建时生成 <code>precompiled_sepolicy</code>。</p>
+<h3 id="2-4-开机时如何加载"><a href="#2-4-开机时如何加载" class="headerlink" title="2.4 开机时如何加载"></a>2.4 开机时如何加载</h3><p><code>init</code> 的加载逻辑位于 <code>system/core/init/selinux.cpp</code>：</p>
+<ol>
+<li><code>/odm</code> 或 <code>/vendor</code> 下存在 <code>precompiled_sepolicy</code>，且三个 sha256(plat&#x2F;system_ext&#x2F;product 的<br>sepolicy+mapping 摘要)都匹配 → 直接加载二进制;</li>
+<li>否则像上面 secilc 那样现场链接编译后加载。</li>
+</ol>
+<p>file_contexts 则由 libselinux 按”plat + 各分区”顺序联合读取打标;<br><code>ls -Z /data/example_service/update</code> 显示的标签就来自对应分区的 file_contexts。</p>
+<hr>
+<h2 id="三、七个变量-七条产物流水线"><a href="#三、七个变量-七条产物流水线" class="headerlink" title="三、七个变量 &#x3D; 七条产物流水线"></a>三、七个变量 &#x3D; 七条产物流水线</h2><p>现在可以精确地说:每个变量对应一条”目录 → .conf → .cil&#x2F;.contexts →<br>分区文件”的流水线:</p>
+<table>
+<thead>
+<tr>
+<th>变量(soong_config.mk:214-248 捕获)</th>
+<th>.te 去向</th>
+<th>file_contexts 去向</th>
+<th>设备上的最终文件</th>
+<th>merge 归属</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>BOARD_SEPOLICY_DIRS</code></td>
+<td>vendor_sepolicy.conf</td>
+<td>vendor_file_contexts</td>
+<td>VENDOR&#x2F;etc&#x2F;selinux&#x2F;vendor_sepolicy.cil、vendor_file_contexts</td>
+<td>vendor 树</td>
+</tr>
+<tr>
+<td><code>BOARD_VENDOR_SEPOLICY_DIRS</code></td>
+<td>同上(与前者拼接,等价)</td>
+<td>同上</td>
+<td>同上</td>
+<td>vendor 树</td>
+</tr>
+<tr>
+<td><code>BOARD_ODM_SEPOLICY_DIRS</code></td>
+<td>odm_sepolicy.conf</td>
+<td>odm_file_contexts</td>
+<td>ODM&#x2F;etc&#x2F;selinux&#x2F;odm_sepolicy.cil、odm_file_contexts</td>
+<td>vendor 树</td>
+</tr>
+<tr>
+<td><code>SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS</code></td>
+<td>system_ext_sepolicy.conf，并进入 system_ext public API&#x2F;mapping</td>
+<td>不应在 public 目录放 contexts</td>
+<td>system_ext_sepolicy.cil + mapping&#x2F;版本文件</td>
+<td>framework 树 ✓</td>
+</tr>
+<tr>
+<td><code>SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS</code></td>
+<td>system_ext_sepolicy.conf</td>
+<td>system_ext_file_contexts</td>
+<td>SYSTEM_EXT&#x2F;etc&#x2F;selinux&#x2F;system_ext_sepolicy.cil</td>
+<td>framework 树 ✓</td>
+</tr>
+<tr>
+<td><code>PRODUCT_PUBLIC_SEPOLICY_DIRS</code></td>
+<td>product_sepolicy.conf，并进入 product public API&#x2F;mapping</td>
+<td>不应在 public 目录放 contexts</td>
+<td>product_sepolicy.cil + mapping&#x2F;版本文件</td>
+<td>framework 树 ✓</td>
+</tr>
+<tr>
+<td><code>PRODUCT_PRIVATE_SEPOLICY_DIRS</code></td>
+<td>product_sepolicy.conf</td>
+<td>product_file_contexts</td>
+<td>PRODUCT&#x2F;etc&#x2F;selinux&#x2F;product_sepolicy.cil</td>
+<td>framework 树 ✓</td>
+</tr>
+</tbody></table>
+<p>另有一条”零变量”流水线:直接改 <code>system/sepolicy/{public,private}/</code>,<br>产物是 plat_sepolicy.cil &#x2F; plat_file_contexts(SYSTEM 分区)。</p>
+<h3 id="一个-system-ext-private-规则的编译路径"><a href="#一个-system-ext-private-规则的编译路径" class="headerlink" title="一个 system_ext private 规则的编译路径"></a>一个 system_ext private 规则的编译路径</h3><p><code>SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += frameworks/base/example/sepolicy/example_service_ota_sepolicy</code> 之后:</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">file.te             → system_ext_sepolicy.conf → system_ext_sepolicy.cil</span><br><span class="line">                                                 → SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil</span><br><span class="line">system_server.te 等 → 同上</span><br><span class="line">file_contexts       → system_ext_file_contexts → SYSTEM_EXT/etc/selinux/system_ext_file_contexts</span><br><span class="line">                                          （来自 framework target files）</span><br><span class="line">                                          设备上 libselinux 联合打标:</span><br><span class="line">                                          /data/example_service/update → example_service_data_file</span><br></pre></td></tr></table></figure>
+
+<p>而如果在 framework 树中使用 <code>BOARD_VENDOR_SEPOLICY_DIRS</code>，它的路径是:<br>ssi 构建 → ssi target files 的 VENDOR 分区 → <strong>merge 时 vendor_product 的 VENDOR<br>分区整块顶替,此路不通</strong>。</p>
+<hr>
+<h2 id="四、public-private-在产物层面的真实区别"><a href="#四、public-private-在产物层面的真实区别" class="headerlink" title="四、public &#x2F; private 在产物层面的真实区别"></a>四、public &#x2F; private 在产物层面的真实区别</h2><p>抽象地说，public&#x2F;private 的区别是“是否向 vendor 导出稳定的 sepolicy API”。mapping 和 <code>plat_pub_versioned.cil</code> 通常本来就是构建产物；public 策略变化会改变它们的内容，而不是在有 public 规则时才新建这些文件。</p>
+<ul>
+<li>public <code>.te</code> 会影响对应分区的 CIL、public API 和 mapping 链路；</li>
+<li>private <code>.te</code> 主要影响对应分区的 CIL；</li>
+<li>contexts 文件应放在 private 目录，并会改变对应的 <code>*_contexts</code> 产物。</li>
+</ul>
+<p>当新 framework 与较旧 vendor 组合时，vendor policy 仍引用其目标 sepolicy API 版本的属性，新 framework 通过 mapping 维持旧 API 语义。因此，修改 public 类型时必须同时评估 mapping 和 vendor 兼容性。在双代码树构建中，还要确保 vendor target files 使用的 public policy 预编译定义与 framework 侧 API 匹配。</p>
+<p>实际判断时，可以先问：vendor 侧是否需要引用 <code>example_service_data_file</code> 这个类型？如果不需要，应优先放在 private，避免不必要的 sepolicy API 兼容责任。</p>
+<hr>
+<h2 id="五、选型与产物核对"><a href="#五、选型与产物核对" class="headerlink" title="五、选型与产物核对"></a>五、选型与产物核对</h2><ol>
+<li><p><strong>扩展 core domain(system_server&#x2F;system_app&#x2F;platform_app&#x2F;init)吗?</strong><br>是 → 只能 plat 或 system_ext 路线(vendor_sepolicy.conf 编译时看不到<br>core domain 的定义,写了编不过)。</p>
+</li>
+<li><p><strong>组件装在哪个分区?</strong> 装在 &#x2F;system_ext(如 framework 定制模块 的服务)→<br>SYSTEM_EXT_<em>;装在 &#x2F;product → PRODUCT_</em>;HAL&#x2F;厂商进程 → BOARD_VENDOR_*。</p>
+</li>
+<li><p><strong>vendor 要引用类型吗?</strong> 要 → PUBLIC,不要 → PRIVATE。</p>
+</li>
+<li><p><strong>分离构建时应在哪棵树修改?</strong> framework 树 只能写 SYSTEM_EXT_<em>&#x2F;PRODUCT_</em>&#x2F;<br>树内 system&#x2F;sepolicy;vendor 树 只能写 BOARD_*。</p>
+</li>
+<li><p><strong>编译后核对产物</strong>(不要只根据编译结果判断):</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">unzip -p out/dist/framework_product-target_files-*.zip \</span><br><span class="line">    SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil | grep example_service</span><br><span class="line">unzip -p out/dist/framework_product-target_files-*.zip \</span><br><span class="line">    SYSTEM_EXT/etc/selinux/system_ext_file_contexts | grep example_service</span><br><span class="line"><span class="comment"># 私有变量不应改动 vendor 侧任何文件:</span></span><br><span class="line">unzip -l out/dist/framework_product-target_files-*.zip | grep -c VENDOR/etc/selinux</span><br></pre></td></tr></table></figure></li>
+</ol>
+<hr>
+<h2 id="六、文件名要求与“合并”机制"><a href="#六、文件名要求与“合并”机制" class="headerlink" title="六、文件名要求与“合并”机制"></a>六、文件名要求与“合并”机制</h2><h3 id="6-1-文件名要求-te-任意-contexts-精确"><a href="#6-1-文件名要求-te-任意-contexts-精确" class="headerlink" title="6.1 文件名要求:.te 任意,contexts 精确"></a>6.1 文件名要求:<code>.te</code> 任意,contexts 精确</h3><p><code>se_build_files</code> 的收集规则(<code>system/sepolicy/Android.bp:60-83</code>):</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">se_build_files &#123;</span><br><span class="line">    name: &quot;se_policy_files&quot;,</span><br><span class="line">    srcs: [</span><br><span class="line">        &quot;flagging_macros&quot;, &quot;security_classes&quot;, &quot;initial_sids&quot;,</span><br><span class="line">        &quot;access_vectors&quot;, &quot;global_macros&quot;, ...   // ← 固定名字的&quot;骨架&quot;文件</span><br><span class="line">        &quot;attributes&quot;, &quot;*.te&quot;,                    // ← 后缀 glob,名字任意</span><br><span class="line">        &quot;roles_decl&quot;, &quot;roles&quot;, &quot;users&quot;,</span><br><span class="line">        &quot;initial_sid_contexts&quot;, &quot;fs_use&quot;,</span><br><span class="line">        &quot;genfs_contexts&quot;, &quot;port_contexts&quot;,       // ← 特例:也打进策略,名字固定</span><br><span class="line">    ],</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong><code>.te</code> 文件名完全不固定</strong>(只认后缀),<code>file.te</code>、<code>system_server.te</code><br>叫什么都行 —— <code>file.te</code> 建议改成语义名如 <code>example_service.te</code>,纯可读性;</li>
+<li><strong>contexts 类文件名必须一字不差</strong>(<code>contexts/Android.bp:28</code> 是精确匹配,<br>非 glob):<code>file_contexts</code>、<code>property_contexts</code>、<code>service_contexts</code>、<br><code>hwservice_contexts</code>、<code>keystore2_key_contexts</code>;</li>
+<li>特例:<code>genfs_contexts</code>、<code>port_contexts</code>、<code>fs_use</code> 走 .te 那条线<br>(打进 policy.conf),不在 contexts 模块里。</li>
+</ul>
+<h3 id="6-2-同分区内-m4-拼接-不是合并算法"><a href="#6-2-同分区内-m4-拼接-不是合并算法" class="headerlink" title="6.2 同分区内:m4 拼接,不是合并算法"></a>6.2 同分区内:m4 拼接,不是合并算法</h3><p><code>policy.go:240</code> 的 <code>transformPolicyToConf()</code>:</p>
+<ol>
+<li>收集该层级全部源文件;</li>
+<li>按 <code>policyConfOrder</code>(policy.go:35,注释:”This order should be kept.<br>checkpolicy syntax requires it”)排序:骨架文件 → <code>attributes</code> 和<br>全部 <code>*.te</code> → <code>roles/users/initial_sid_contexts/fs_use/genfs_contexts/port_contexts</code> —— checkpolicy 语法强制这个顺序;</li>
+<li><code>m4 --fatal-warnings -D target_full_treble=... -s &lt;全部文件&gt; &gt; policy.conf</code><br>—— m4 展开宏后<strong>纯文本拼接成一个大文件</strong>,再交 checkpolicy。</li>
+</ol>
+<p>因此，在相同策略边界内，将 <code>.te</code> 拆成多个文件或调整文件名主要影响可维护性，不会改变最终策略语义。te 中使用的 <code>r_dir_file</code>、<br><code>unix_socket_connect</code> 等宏就是 m4 在这一步展开的。</p>
+<p>“合并”的语义由 checkpolicy 决定:</p>
+<ul>
+<li>同名 <code>type</code> 定义出现两次 → 编译错误(跨层级重复定义死在这);</li>
+<li>多文件对同一 domain 加 allow → 天然叠加,顺序无关;</li>
+<li>allow 撞 neverallow → checkpolicy&#x2F;secilc 报错。</li>
+</ul>
+<h3 id="6-3-contexts：预处理、校验与排序"><a href="#6-3-contexts：预处理、校验与排序" class="headerlink" title="6.3 contexts：预处理、校验与排序"></a>6.3 contexts：预处理、校验与排序</h3><p>contexts 模块会对各目录的同名文件执行 m4 预处理和拼接，再由 <code>checkfc</code> 检查语法、类型及冲突问题。带 <code>fc_sort: true</code> 的产物（如 <code>vendor_file_contexts</code>）还会通过 <code>fc_sort</code> 排序。<code>fc_sort</code> 的主要职责是排序，不应把规则校验归因于它。</p>
+<h3 id="6-4-跨分区-不是文本合并-是-secilc-链接"><a href="#6-4-跨分区-不是文本合并-是-secilc-链接" class="headerlink" title="6.4 跨分区:不是文本合并,是 secilc 链接"></a>6.4 跨分区:不是文本合并,是 secilc 链接</h3><p>各分区各自产出 <code>.cil</code>，在 merge 或开机阶段由 <code>secilc</code> 将当前产品实际存在的 CIL 和 mapping 文件链接为最终二进制策略。输入数量不固定，层级之间也不存在简单的文本合并。</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>名字要求</th>
+<th>合并方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>*.te</code></td>
+<td>任意名,只认后缀</td>
+<td>m4 按固定骨架顺序拼成单 conf → checkpolicy</td>
+</tr>
+<tr>
+<td><code>attributes</code>&#x2F;<code>security_classes</code>&#x2F;<code>roles</code>&#x2F;<code>users</code> 等</td>
+<td>固定(树内基座)</td>
+<td>同上,且必须在 te 前(policyConfOrder 强制)</td>
+</tr>
+<tr>
+<td><code>file_contexts</code> 等 contexts 文件</td>
+<td><strong>精确匹配</strong></td>
+<td>m4 预处理、拼接、<code>checkfc</code> 校验，部分产物再由 <code>fc_sort</code> 排序</td>
+</tr>
+<tr>
+<td><code>genfs_contexts</code>&#x2F;<code>port_contexts</code>&#x2F;<code>fs_use</code></td>
+<td>固定</td>
+<td>走 .te 线,进 policy.conf</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="七、常见误区"><a href="#七、常见误区" class="headerlink" title="七、常见误区"></a>七、常见误区</h2><ol>
+<li><code>BOARD_SEPOLICY_DIRS</code> 换成 <code>BOARD_VENDOR_SEPOLICY_DIRS</code> 没有意义 ——<br>进的是同一个 vendor_sepolicy.conf。</li>
+<li>public 类型会进入版本化 API 和 mapping 链路，需要承担向后兼容责任；private 策略不向 vendor 导出。</li>
+<li>目录里的 <code>file_contexts</code> 文件<strong>必须叫这个名字</strong>(精确匹配),其他<br>contexts 同理;<code>.te</code> 任意命名。</li>
+<li>编译通过只说明进了 target files;<strong>merge 归属才决定生死</strong>:<br><code>变量 → .conf → .cil → 分区 → merge → 固件</code>,五环缺一不可。</li>
+</ol>
+<hr>
+<h2 id="附录：AOSP-源码查阅入口"><a href="#附录：AOSP-源码查阅入口" class="headerlink" title="附录：AOSP 源码查阅入口"></a>附录：AOSP 源码查阅入口</h2><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>build&#x2F;make&#x2F;core&#x2F;soong_config.mk:214-248</td>
+<td>7 个变量捕获</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;build&#x2F;soong&#x2F;build_files.go:82-93</td>
+<td>变量 → tag</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;Android.bp:255-366</td>
+<td>plat&#x2F;system_ext&#x2F;product 的 .conf 配方</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;Android.bp:416-456</td>
+<td>vendor .conf 配方 + se_versioned_policy</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;Android.bp:513-530</td>
+<td>precompiled_sepolicy 的 sha256 校验约定</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;contexts&#x2F;Android.bp:70-171</td>
+<td>各分区 file_contexts 组成与安装</td>
+</tr>
+<tr>
+<td>target files 合并日志</td>
+<td>merge 阶段 <code>secilc</code> 的实际输入及来源</td>
+</tr>
+<tr>
+<td>system&#x2F;core&#x2F;init&#x2F;selinux.cpp</td>
+<td>开机加载&#x2F;precompiled 策略逻辑</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;build&#x2F;soong&#x2F;policy.go:35,240</td>
+<td>policyConfOrder + m4 拼接成 policy.conf</td>
+</tr>
+<tr>
+<td>system&#x2F;sepolicy&#x2F;build&#x2F;soong&#x2F;selinux_contexts.go:314</td>
+<td>contexts 的预处理、<code>checkfc</code> 校验与可选排序</td>
+</tr>
+</tbody></table>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/">https://bravestsnail.github.io/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/AOSP/">AOSP</a><a class="post-meta__tags" href="/tags/SELinux/">SELinux</a></div><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</div></div><div class="info-2"><div class="info-item-1">2026 年 12 月，我们把 Google AI Pro 账号里的 Colab 计算单元用在了 MiniMax H3 视频生成上。最初是在私人笔记本里手动连接 GPU、安装环境、生成再关机，最后变成了 Gemini 或 Codex 调用的 MCP。12 月 21 日，Gemini 成功复用网页端连上的 A100 80GB，生成雪山日出短片、直传 Google Drive，并自动释放了实例。Gemini 验证对话 · 雪山日出成片 先用私人 Colab 工作台跑通模型工作台有三个单元：初始化环境和下载权重、生成并预览 MP4、释放 GPU。12 月 16 日曾在网页端拿到 A100-SXM4-80GB，跑通了这条流程。后来 Codex 入口也在 A100 40GB 上成功生成并上传了同一题材的视频。A100 加 High-RAM 可以提交申请，实际显存以运行时的 nvidia-smi 为准。Colab 的 GPU 类型和余量会变化，High-RAM 选的是主机内存配置。私人视频工作台 · Colab 资源限制说明 模型侧固定 ComfyUI v0.49.0，使用 MiniMax ...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</div></div><div class="info-2"><div class="info-item-1">适用平台：Android 17（AOSP &#x2F; MTK AIoT8391，Kernel 6.1，SELinux Enforcing）适用场景：在商用 &#x2F; 自研 Android 板上开启 AOSP AVF（Android Virtualization Framework）与原生 Linux Terminal（VmTerminalApp &#x2F; Debian VM），及跨应用安全复用单 VM 沙箱参考分支：temp/terminal-avf-enable（系统开启最小改动，3 仓）、temp/deepharness-vm-host（可选扩展：跨应用单 VM 宿主服务） 1. 背景与 AOSP AVF 能力链路1.1 普通非受保护 VM 与 pKVM 受保护 VM 的区别AOSP 的 Android Virtualization Framework（AVF）将虚拟机能力显式划分为**非受保护虚拟机（Non-Protected VM）与受保护虚拟机（Protected VM，即 pKVM）**两类。二者在内核隔离级别、引导参数与系统能力位上完全解耦，由 Virtu...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/12/15/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/APEX%20%E5%B7%A5%E4%BD%9C%E5%8E%9F%E7%90%86%EF%BC%9A%E4%BB%8E%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E5%88%B0%E5%AE%89%E8%A3%85%E3%80%81%E6%8C%82%E8%BD%BD%E4%B8%8E%E5%8D%87%E7%BA%A7/" title="APEX 工作原理：从文件结构到安装、挂载与升级"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-15</div><div class="info-item-2">APEX 工作原理：从文件结构到安装、挂载与升级</div></div><div class="info-2"><div class="info-item-1">适用对象：具备 Android 应用或系统开发基础，希望理解 APEX 更新机制的工程师。实现范围：Android 15、支持原生可更新 APEX 的设备；安全前提为 user 版本、SELinux Enforcing、启动信任链正常。核对日期：2026-12-03。 本文沿一个配置模块的生命周期展开：构建服务器生成 .apex，设备接收安装，重启后建立只读挂载，消费者读取新版本。最后将这条原生链路与我们正在使用的客户配置 bind 发布方案对应起来。文中的 v1、v2 为讲解用的简化版本，不是实际发布号。  💡 **先记住三个区别：**APEX 文件是「装着文件系统镜像的安装容器」；安装 ready 只代表已准备好下次启动应用；挂载到 &#x2F;apex 不等于自动覆盖 &#x2F;vendor&#x2F;etc 或 &#x2F;system&#x2F;etc。  为什么 Android 需要 APEX普通 APK 的安装和运行围绕应用模型设计。系统底层模块却可能包含 native 库、可执行程序、运行时或需要在 PackageManager 启动前可用的数据。把这些内容放...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</div></div><div class="info-2"><div class="info-item-1">适用平台：Android 17（AOSP &#x2F; MTK AIoT8391，Kernel 6.1，SELinux Enforcing）适用场景：在商用 &#x2F; 自研 Android 板上开启 AOSP AVF（Android Virtualization Framework）与原生 Linux Terminal（VmTerminalApp &#x2F; Debian VM），及跨应用安全复用单 VM 沙箱参考分支：temp/terminal-avf-enable（系统开启最小改动，3 仓）、temp/deepharness-vm-host（可选扩展：跨应用单 VM 宿主服务） 1. 背景与 AOSP AVF 能力链路1.1 普通非受保护 VM 与 pKVM 受保护 VM 的区别AOSP 的 Android Virtualization Framework（AVF）将虚拟机能力显式划分为**非受保护虚拟机（Non-Protected VM）与受保护虚拟机（Protected VM，即 pKVM）**两类。二者在内核隔离级别、引导参数与系统能力位上完全解耦，由 Virtu...</div></div></div></a><a class="pagination-related" href="/2026/08/27/note/Android/Framework/Android%20%E5%8F%8C%E4%BB%A3%E7%A0%81%E6%A0%91%E5%90%88%E5%B9%B6%E6%9C%BA%E5%88%B6%EF%BC%9Aframework%20%E4%B8%8E%20vendor%20%E5%A6%82%E4%BD%95%E7%BB%84%E6%88%90%E6%9C%80%E7%BB%88%E5%9B%BA%E4%BB%B6/" title="Android 双代码树合并机制：framework 与 vendor 如何组成最终固件"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-27</div><div class="info-item-2">Android 双代码树合并机制：framework 与 vendor 如何组成最终固件</div></div><div class="info-2"><div class="info-item-1">在 Treble 架构下，framework 和 vendor 可以独立构建，再通过 target files 合并为完整固件。这种模式能够解耦平台与硬件迭代，但也会带来明确的分区边界：一项修改即使编译成功，也未必会进入最终镜像。本文从构建流程、分区归属和 SELinux 策略重编译三个角度解释这一机制。  一、一次完整构建经历了什么1.1 顶层调度12345&lt;workspace&gt;/Makefilesystem: startbuild create_bin_symlink	@$(MAKE) -C vendor_tree prepare   # ① 生成硬件侧配置	@$(MAKE) -C framework_tree system # ② 构建 framework 侧  1.2 构建流水线&lt;framework_tree&gt;/device/&lt;vendor&gt;/buildtools/build_android.sh 的 build_system(): 123build setup -l framework_product-bp2a-userdebug -...</div></div></div></a><a class="pagination-related" href="/2026/12/03/note/Android/Framework/%E5%AE%89%E8%A3%85%E5%BA%94%E7%94%A8/%E9%85%8D%E7%BD%AE%E6%96%87%E4%BB%B6%E7%8B%AC%E7%AB%8B%20OTA%EF%BC%9A%E5%9B%9B%E7%A7%8D%E6%96%87%E4%BB%B6%E4%BA%A4%E4%BB%98%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E8%AE%A4%E8%AF%81%E8%BE%B9%E7%95%8C/" title="配置文件独立 OTA：四种文件交付方案对比与认证边界"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-03</div><div class="info-item-2">配置文件独立 OTA：四种文件交付方案对比与认证边界</div></div><div class="info-2"><div class="info-item-1">技术评审稿｜2026-12-03｜证据范围：截至 2026-12-02 的 Android 15 源码核对及本机 GTS 15371314 静态审查。 结论与评审前提platform_config 生成的配置和资源已进入系统分区；APK 全家桶更新后，这些文件仍可能停留在出厂版本。本次比较四种交付方式，目标是独立更新客户配置，并尽量保持存量读取方兼容。 当前建议：已有文件采用只读 bind mount，新增限定在预建客户专有目录。只读 OverlayFS 保留为候选，不能用「xattr 与 CTS 冲突」直接否决。 该建议基于本期接受专有目录新增、实际更新文件数量有限。现有证据没有证明 bind mount 或只读 OverlayFS 本身必然导致 CTS&#x2F;GTS 失败；两者均未完成本轮目标固件的完整认证验收，不能标为「已满足 EDLA」。  系统前提：正式 user、SELinux Enforcing，保持 Verified Boot 和原生 APEX 校验；不得依赖 adb root、disable-verity 或 permissive。 业务范围：客户配置、模型...</div></div></div></a><a class="pagination-related" href="/2026/07/14/posts/Android%20RxLifecycle%20%E8%BF%90%E8%A1%8C%E6%9C%9F%E6%B8%85%E7%90%86%E4%BF%AE%E5%A4%8D%E6%96%B9%E6%A1%88/" title="Android RxLifecycle 运行期清理修复方案"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-14</div><div class="info-item-2">Android RxLifecycle 运行期清理修复方案</div></div><div class="info-2"><div class="info-item-1"> 配套文档：《Android 应用内存性能监控与优化实战》（附带发现：onTerminate 死清理链）。状态：已落地（改 RxLifecycle.java 两个 transformer，调用点不动）。  1. 问题内存优化分析里发现 BaseUpdateManager.mRxLifecycle（含 CompositeDisposable）的清理链在运行期根本不会生效： 12345OTAApplication.onTerminate()        ← Android 文档：真机永不触发   └─ UpdateFactory.stop()           ← 唯一调用者（全工程只此一处）        └─ *.unSubscribe()             └─ mRxLifecycle.unBindToCycle()                  └─ CompositeDisposable.clear()   ← 运行期永不执行  OTA 应用 是开机即起、永不主动终止的 persistent 应用，Application.onTerminate() 在真机上...</div></div></div></a><a class="pagination-related" href="/2026/08/27/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/Freeform%20%E7%AA%97%E5%8F%A3%E6%A8%A1%E5%BC%8F%E4%B8%8E%20CTS%EF%BC%9Afeature%20%E5%A3%B0%E6%98%8E%E4%B8%8E%E6%BA%90%E7%A0%81%E6%94%B9%E5%8A%A8%E7%9A%84%E5%90%88%E8%A7%84%E6%80%A7%E5%88%86%E6%9E%90/" title="Freeform 窗口模式与 CTS：feature 声明与源码改动的合规性分析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-27</div><div class="info-item-2">Freeform 窗口模式与 CTS：feature 声明与源码改动的合规性分析</div></div><div class="info-2"><div class="info-item-1">设备未声明 android.software.freeform_window_management feature。产品希望通过系统源码改动，让指定应用能通过 ActivityOptions.setLaunchWindowingModeCompat(FREEFORM) + setLaunchBounds() 以小窗（freeform）模式启动。需要评估两条路线是否可行、以及能否通过 CTS：  路线 A：只添加 feature 声明文件 android.software.freeform_window_management.xml，framework 本身不真正开启 freeform 支持； 路线 B：不声明 feature，仅修改源码强制应用以 freeform 模式启动。  结论先行：两条路线都不能通过 CTS；要让应用真正进入 freeform 且通过 CTS，必须同时满足 feature 声明与 framework 层能力开启，并完整实现 freeform 窗口行为。 二、框架层判定机制：feature 不是唯一开关WMS &#x2F; ATMS 判定设备是否支持 fre...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%88%E7%9C%8B%E7%BB%88%E7%82%B9%EF%BC%9A%E5%9B%BA%E4%BB%B6%E4%B8%AD%E7%9A%84-SELinux-%E4%BA%A7%E7%89%A9"><span class="toc-number">1.</span> <span class="toc-text">一、先看终点：固件中的 SELinux 产物</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E4%B8%80%E4%B8%AA-te-%E6%96%87%E4%BB%B6%E7%9A%84%E5%AE%8C%E6%95%B4%E7%BC%96%E8%AF%91%E8%B7%AF%E5%BE%84"><span class="toc-number">2.</span> <span class="toc-text">二、一个 .te 文件的完整编译路径</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E7%AC%AC%E4%B8%80%E6%AE%B5%E5%8A%A0%E5%B7%A5-checkpolicy-%E6%89%93%E5%8C%85%E6%88%90-conf-%E6%AF%8F%E5%88%86%E5%8C%BA%E4%B8%80%E4%B8%AA%E5%A4%A7%E6%96%87%E6%9C%AC"><span class="toc-number">2.1.</span> <span class="toc-text">2.1 第一段加工:checkpolicy 打包成 .conf(每分区一个大文本)</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E7%AC%AC%E4%BA%8C%E6%AE%B5%E5%8A%A0%E5%B7%A5-secilc-%E7%BF%BB%E8%AF%91%E6%88%90-cil-%E8%BF%87%E6%BB%A4"><span class="toc-number">2.2.</span> <span class="toc-text">2.2 第二段加工:secilc 翻译成 .cil + 过滤</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E7%AC%AC%E4%B8%89%E6%AE%B5%E5%8A%A0%E5%B7%A5-merge-%E9%98%B6%E6%AE%B5-secilc-%E5%A4%A7%E5%90%88%E4%BD%93"><span class="toc-number">2.3.</span> <span class="toc-text">2.3 第三段加工:merge 阶段 secilc 大合体</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-%E5%BC%80%E6%9C%BA%E6%97%B6%E5%A6%82%E4%BD%95%E5%8A%A0%E8%BD%BD"><span class="toc-number">2.4.</span> <span class="toc-text">2.4 开机时如何加载</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E4%B8%83%E4%B8%AA%E5%8F%98%E9%87%8F-%E4%B8%83%E6%9D%A1%E4%BA%A7%E7%89%A9%E6%B5%81%E6%B0%B4%E7%BA%BF"><span class="toc-number">3.</span> <span class="toc-text">三、七个变量 &#x3D; 七条产物流水线</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%80%E4%B8%AA-system-ext-private-%E8%A7%84%E5%88%99%E7%9A%84%E7%BC%96%E8%AF%91%E8%B7%AF%E5%BE%84"><span class="toc-number">3.1.</span> <span class="toc-text">一个 system_ext private 规则的编译路径</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81public-private-%E5%9C%A8%E4%BA%A7%E7%89%A9%E5%B1%82%E9%9D%A2%E7%9A%84%E7%9C%9F%E5%AE%9E%E5%8C%BA%E5%88%AB"><span class="toc-number">4.</span> <span class="toc-text">四、public &#x2F; private 在产物层面的真实区别</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E9%80%89%E5%9E%8B%E4%B8%8E%E4%BA%A7%E7%89%A9%E6%A0%B8%E5%AF%B9"><span class="toc-number">5.</span> <span class="toc-text">五、选型与产物核对</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%96%87%E4%BB%B6%E5%90%8D%E8%A6%81%E6%B1%82%E4%B8%8E%E2%80%9C%E5%90%88%E5%B9%B6%E2%80%9D%E6%9C%BA%E5%88%B6"><span class="toc-number">6.</span> <span class="toc-text">六、文件名要求与“合并”机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E6%96%87%E4%BB%B6%E5%90%8D%E8%A6%81%E6%B1%82-te-%E4%BB%BB%E6%84%8F-contexts-%E7%B2%BE%E7%A1%AE"><span class="toc-number">6.1.</span> <span class="toc-text">6.1 文件名要求:.te 任意,contexts 精确</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E5%90%8C%E5%88%86%E5%8C%BA%E5%86%85-m4-%E6%8B%BC%E6%8E%A5-%E4%B8%8D%E6%98%AF%E5%90%88%E5%B9%B6%E7%AE%97%E6%B3%95"><span class="toc-number">6.2.</span> <span class="toc-text">6.2 同分区内:m4 拼接,不是合并算法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-contexts%EF%BC%9A%E9%A2%84%E5%A4%84%E7%90%86%E3%80%81%E6%A0%A1%E9%AA%8C%E4%B8%8E%E6%8E%92%E5%BA%8F"><span class="toc-number">6.3.</span> <span class="toc-text">6.3 contexts：预处理、校验与排序</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E8%B7%A8%E5%88%86%E5%8C%BA-%E4%B8%8D%E6%98%AF%E6%96%87%E6%9C%AC%E5%90%88%E5%B9%B6-%E6%98%AF-secilc-%E9%93%BE%E6%8E%A5"><span class="toc-number">6.4.</span> <span class="toc-text">6.4 跨分区:不是文本合并,是 secilc 链接</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="toc-number">7.</span> <span class="toc-text">七、常见误区</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%99%84%E5%BD%95%EF%BC%9AAOSP-%E6%BA%90%E7%A0%81%E6%9F%A5%E9%98%85%E5%85%A5%E5%8F%A3"><span class="toc-number">8.</span> <span class="toc-text">附录：AOSP 源码查阅入口</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

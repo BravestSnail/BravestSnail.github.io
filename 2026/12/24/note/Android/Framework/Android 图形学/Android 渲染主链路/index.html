@@ -1,0 +1,1138 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Android 渲染主链路 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="1. 总览Android 一帧从 View 变化到最终显示到屏幕，不是“直接画到屏幕”，而是一个分阶段流程：  View 状态变化  invalidate() &#x2F; requestLayout() 发起更新请求  Choreographer 在 VSYNC 节拍上调度帧时机  ViewRootImpl 执行 performTraversals()  主线程遍历 View 树，组织&amp;#x2F">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Android 渲染主链路">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="1. 总览Android 一帧从 View 变化到最终显示到屏幕，不是“直接画到屏幕”，而是一个分阶段流程：  View 状态变化  invalidate() &#x2F; requestLayout() 发起更新请求  Choreographer 在 VSYNC 节拍上调度帧时机  ViewRootImpl 执行 performTraversals()  主线程遍历 View 树，组织&amp;#x2F">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-12-24T07:24:41.039Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.039Z">
+<meta property="article:author" content="BravestSnail">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Android 渲染主链路",
+  "url": "https://bravestsnail.github.io/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-12-24T07:24:41.039Z",
+  "dateModified": "2026-12-24T07:24:41.039Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Android 渲染主链路',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">Android 渲染主链路</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">Android 渲染主链路</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.039Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/">note</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/">Android</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/">Framework</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/note/Android/Framework/Android-%E5%9B%BE%E5%BD%A2%E5%AD%A6/">Android 图形学</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><h2 id="1-总览"><a href="#1-总览" class="headerlink" title="1. 总览"></a>1. 总览</h2><p>Android 一帧从 <code>View</code> 变化到最终显示到屏幕，不是“直接画到屏幕”，而是一个分阶段流程：</p>
+<ol>
+<li><p>View 状态变化</p>
+</li>
+<li><p><code>invalidate()</code> &#x2F; <code>requestLayout()</code> 发起更新请求</p>
+</li>
+<li><p><code>Choreographer</code> 在 VSYNC 节拍上调度帧时机</p>
+</li>
+<li><p><code>ViewRootImpl</code> 执行 <code>performTraversals()</code></p>
+</li>
+<li><p>主线程遍历 View 树，组织&#x2F;录制绘制命令</p>
+</li>
+<li><p><code>RenderThread</code> 推进硬件渲染执行</p>
+</li>
+<li><p>GPU 执行图形计算</p>
+</li>
+<li><p>一帧结果写入 <code>Surface</code> 对应的 <code>Buffer</code></p>
+</li>
+<li><p><code>Buffer</code> 通过 <code>BufferQueue</code> 流转</p>
+</li>
+<li><p><code>SurfaceFlinger</code> 合成多个 <code>Surface</code></p>
+</li>
+<li><p>最终显示到物理屏幕</p>
+</li>
+</ol>
+<hr>
+<h2 id="2-一帧完整主链路图"><a href="#2-一帧完整主链路图" class="headerlink" title="2. 一帧完整主链路图"></a>2. 一帧完整主链路图</h2><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart TD
+
+A[View 状态变化] --&gt; B{变化类型}
+
+B --&gt;|内容变化| C[&quot;invalidate()&quot;]
+
+B --&gt;|布局变化| D[&quot;requestLayout()&quot;]
+
+C --&gt; E[标记更新请求]
+
+D --&gt; E
+
+E --&gt; F[等待下一次 VSYNC 帧时机]
+
+F --&gt; G[Choreographer 调度帧回调]
+
+G --&gt; H[ViewRootImpl 接手]
+
+H --&gt; I[&quot;performTraversals()&quot;]
+
+I --&gt; J{本轮需要哪些步骤}
+
+J --&gt;|需要| K[measure]
+
+K --&gt; L[layout]
+
+L --&gt; M[draw]
+
+J --&gt;|仅重绘| M
+
+M --&gt; N[主线程录制绘制命令 &#x2F; 更新 RenderNode]
+
+N --&gt; O[RenderThread 推进硬件渲染]
+
+O --&gt; P[GPU 执行变换 &#x2F; 采样 &#x2F; 混合 &#x2F; 裁剪]
+
+P --&gt; Q[结果写入 Surface 对应 Buffer]
+
+Q --&gt; R[BufferQueue 流转]
+
+R --&gt; S[SurfaceFlinger 合成多个 Surface]
+
+S --&gt; T[显示到物理屏幕]</pre></div>
+
+<hr>
+<h2 id="3-View-更新入口"><a href="#3-View-更新入口" class="headerlink" title="3. View 更新入口"></a>3. View 更新入口</h2><h3 id="3-1-invalidate"><a href="#3-1-invalidate" class="headerlink" title="3.1 invalidate()"></a>3.1 <code>invalidate()</code></h3><p>作用：</p>
+<blockquote>
+<p>标记 View 内容失效，下一帧需要重绘</p>
+</blockquote>
+<p>适合：</p>
+<ul>
+<li><p>颜色变化</p>
+</li>
+<li><p>进度变化</p>
+</li>
+<li><p>自定义图形变化</p>
+</li>
+<li><p>文本显示变化但不影响布局大小</p>
+</li>
+</ul>
+<p>关键点：</p>
+<ul>
+<li><p>不是立刻重绘</p>
+</li>
+<li><p>是发起重绘请求</p>
+</li>
+<li><p>后续在帧调度时机统一处理</p>
+</li>
+</ul>
+<hr>
+<h3 id="3-2-requestLayout"><a href="#3-2-requestLayout" class="headerlink" title="3.2 requestLayout()"></a>3.2 <code>requestLayout()</code></h3><p>作用：</p>
+<blockquote>
+<p>标记布局结果可能失效，需要重新 <code>measure/layout</code></p>
+</blockquote>
+<p>适合：</p>
+<ul>
+<li><p>文本变长导致宽高需求变化</p>
+</li>
+<li><p><code>layoutParams</code> 改变</p>
+</li>
+<li><p>padding 改变影响布局</p>
+</li>
+<li><p>父子排布关系要重算</p>
+</li>
+</ul>
+<p>关键点：</p>
+<ul>
+<li><p>关注尺寸和位置</p>
+</li>
+<li><p>比 <code>invalidate()</code> 更重</p>
+</li>
+<li><p>最终往往也会触发重绘</p>
+</li>
+</ul>
+<hr>
+<h3 id="3-3-invalidate-vs-requestLayout"><a href="#3-3-invalidate-vs-requestLayout" class="headerlink" title="3.3 invalidate() vs requestLayout()"></a>3.3 <code>invalidate()</code> vs <code>requestLayout()</code></h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[界面发生变化] --&gt; B{变化是否影响尺寸&#x2F;位置?}
+
+B --&gt;|否| C[&quot;invalidate()&quot;]
+
+B --&gt;|是| D[&quot;requestLayout()&quot;]
+
+C --&gt; E[偏重绘]
+
+D --&gt; F[偏 measure&#x2F;layout]
+
+F --&gt; G[通常最终也会重绘]</pre></div>
+
+<hr>
+<h2 id="4-帧调度：VSYNC、Choreographer、ViewRootImpl"><a href="#4-帧调度：VSYNC、Choreographer、ViewRootImpl" class="headerlink" title="4. 帧调度：VSYNC、Choreographer、ViewRootImpl"></a>4. 帧调度：VSYNC、Choreographer、ViewRootImpl</h2><h3 id="4-1-VSYNC"><a href="#4-1-VSYNC" class="headerlink" title="4.1 VSYNC"></a>4.1 VSYNC</h3><p>VSYNC 可以粗理解成：</p>
+<blockquote>
+<p>系统发出的显示刷新节拍信号</p>
+</blockquote>
+<p>作用：</p>
+<ul>
+<li>告诉系统“该准备下一帧了”</li>
+</ul>
+<hr>
+<h3 id="4-2-Choreographer"><a href="#4-2-Choreographer" class="headerlink" title="4.2 Choreographer"></a>4.2 <code>Choreographer</code></h3><p>作用：</p>
+<blockquote>
+<p>在 VSYNC 节拍上调度一帧相关工作</p>
+</blockquote>
+<p>关键点：</p>
+<ul>
+<li><p>它不是普通延时器</p>
+</li>
+<li><p>它是帧节奏调度者</p>
+</li>
+<li><p>动画、遍历、绘制都尽量和它对齐</p>
+</li>
+</ul>
+<hr>
+<h3 id="4-3-ViewRootImpl"><a href="#4-3-ViewRootImpl" class="headerlink" title="4.3 ViewRootImpl"></a>4.3 <code>ViewRootImpl</code></h3><p>作用：</p>
+<blockquote>
+<p>连接 View 树和系统窗口&#x2F;帧调度机制的桥梁</p>
+</blockquote>
+<p>关键点：</p>
+<ul>
+<li><p>它不是普通 View</p>
+</li>
+<li><p>它负责统一管理整棵 View 树遍历</p>
+</li>
+<li><p>更新请求最终会汇总到它这里</p>
+</li>
+</ul>
+<hr>
+<h3 id="4-4-三者关系图"><a href="#4-4-三者关系图" class="headerlink" title="4.4 三者关系图"></a>4.4 三者关系图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[View 调用 invalidate &#x2F; requestLayout] --&gt; B[更新请求被标记]
+
+B --&gt; C[等待 VSYNC]
+
+C --&gt; D[Choreographer 调度帧时机]
+
+D --&gt; E[ViewRootImpl]
+
+E --&gt; F[performTraversals]</pre></div>
+
+<hr>
+<h2 id="5-performTraversals-与-measure-layout-draw"><a href="#5-performTraversals-与-measure-layout-draw" class="headerlink" title="5. performTraversals() 与 measure/layout/draw"></a>5. <code>performTraversals()</code> 与 <code>measure/layout/draw</code></h2><h3 id="5-1-performTraversals"><a href="#5-1-performTraversals" class="headerlink" title="5.1 performTraversals()"></a>5.1 <code>performTraversals()</code></h3><p>作用：</p>
+<blockquote>
+<p><code>ViewRootImpl</code> 推动一轮 View 树遍历的核心入口</p>
+</blockquote>
+<p>它会判断：</p>
+<ul>
+<li><p>是否需要 <code>measure</code></p>
+</li>
+<li><p>是否需要 <code>layout</code></p>
+</li>
+<li><p>是否需要 <code>draw</code></p>
+</li>
+</ul>
+<p>不是每次都无脑全量执行。</p>
+<hr>
+<h3 id="5-2-measure-layout-draw"><a href="#5-2-measure-layout-draw" class="headerlink" title="5.2 measure/layout/draw"></a>5.2 <code>measure/layout/draw</code></h3><ul>
+<li><p><code>measure</code>：解决“多大”</p>
+</li>
+<li><p><code>layout</code>：解决“放哪”</p>
+</li>
+<li><p><code>draw</code>：解决“画成什么样”</p>
+</li>
+</ul>
+<hr>
+<h3 id="5-3-遍历判断图"><a href="#5-3-遍历判断图" class="headerlink" title="5.3 遍历判断图"></a>5.3 遍历判断图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart TD
+
+A[&quot;performTraversals()&quot;] --&gt; B{是否有布局请求?}
+
+B --&gt;|是| C[measure]
+
+C --&gt; D[layout]
+
+D --&gt; E[draw]
+
+B --&gt;|否| F{是否只需重绘?}
+
+F --&gt;|是| E
+
+F --&gt;|否| G[可能跳过本轮]</pre></div>
+
+<hr>
+<h2 id="6-CPU-与-GPU-分工"><a href="#6-CPU-与-GPU-分工" class="headerlink" title="6. CPU 与 GPU 分工"></a>6. CPU 与 GPU 分工</h2><h3 id="6-1-CPU-更偏做什么"><a href="#6-1-CPU-更偏做什么" class="headerlink" title="6.1 CPU 更偏做什么"></a>6.1 CPU 更偏做什么</h3><ul>
+<li><p>View 树遍历</p>
+</li>
+<li><p><code>measure/layout</code></p>
+</li>
+<li><p>状态更新</p>
+</li>
+<li><p>生成绘制命令</p>
+</li>
+<li><p>组织渲染流程</p>
+</li>
+</ul>
+<h3 id="6-2-GPU-更偏做什么"><a href="#6-2-GPU-更偏做什么" class="headerlink" title="6.2 GPU 更偏做什么"></a>6.2 GPU 更偏做什么</h3><ul>
+<li><p>变换</p>
+</li>
+<li><p>纹理采样</p>
+</li>
+<li><p>像素处理</p>
+</li>
+<li><p>混合</p>
+</li>
+<li><p>裁剪</p>
+</li>
+</ul>
+<h3 id="6-3-分工图"><a href="#6-3-分工图" class="headerlink" title="6.3 分工图"></a>6.3 分工图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[CPU] --&gt; A1[状态更新]
+
+A --&gt; A2[View 树遍历]
+
+A --&gt; A3[录制绘制命令]
+
+A --&gt; A4[更新 RenderNode]
+
+  
+
+B[GPU] --&gt; B1[矩阵变换]
+
+B --&gt; B2[纹理采样]
+
+B --&gt; B3[透明混合]
+
+B --&gt; B4[裁剪]
+
+B --&gt; B5[图形执行]</pre></div>
+
+<hr>
+<h2 id="7-硬件加速、DisplayList、RenderNode"><a href="#7-硬件加速、DisplayList、RenderNode" class="headerlink" title="7. 硬件加速、DisplayList、RenderNode"></a>7. 硬件加速、DisplayList、RenderNode</h2><h3 id="7-1-硬件加速改变了什么"><a href="#7-1-硬件加速改变了什么" class="headerlink" title="7.1 硬件加速改变了什么"></a>7.1 硬件加速改变了什么</h3><p>硬件加速改变的重点不是：</p>
+<ul>
+<li>你还调不调 <code>onDraw()</code></li>
+</ul>
+<p>而是：</p>
+<blockquote>
+<p>底层如何组织和执行绘制</p>
+</blockquote>
+<p>从更偏软件路径：</p>
+<ul>
+<li>CPU 包揽更多绘制</li>
+</ul>
+<p>转向现代硬件路径：</p>
+<ul>
+<li><p>CPU 组织&#x2F;记录</p>
+</li>
+<li><p>GPU 执行</p>
+</li>
+</ul>
+<hr>
+<h3 id="7-2-DisplayList"><a href="#7-2-DisplayList" class="headerlink" title="7.2 DisplayList"></a>7.2 DisplayList</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>一份绘制命令列表</p>
+</blockquote>
+<hr>
+<h3 id="7-3-RenderNode"><a href="#7-3-RenderNode" class="headerlink" title="7.3 RenderNode"></a>7.3 RenderNode</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>承载渲染内容与属性的渲染节点</p>
+</blockquote>
+<p>可能包括：</p>
+<ul>
+<li><p>绘制命令</p>
+</li>
+<li><p>translation</p>
+</li>
+<li><p>scale</p>
+</li>
+<li><p>rotation</p>
+</li>
+<li><p>alpha</p>
+</li>
+<li><p>clip</p>
+</li>
+</ul>
+<hr>
+<h3 id="7-4-录制与执行图"><a href="#7-4-录制与执行图" class="headerlink" title="7.4 录制与执行图"></a>7.4 录制与执行图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[View draw 逻辑] --&gt; B[录制绘制命令]
+
+B --&gt; C[DisplayList &#x2F; RenderNode]
+
+C --&gt; D[RenderThread]
+
+D --&gt; E[GPU 执行]</pre></div>
+
+<hr>
+<h2 id="8-主线程、RenderThread、GPU"><a href="#8-主线程、RenderThread、GPU" class="headerlink" title="8. 主线程、RenderThread、GPU"></a>8. 主线程、RenderThread、GPU</h2><h3 id="8-1-主线程负责什么"><a href="#8-1-主线程负责什么" class="headerlink" title="8.1 主线程负责什么"></a>8.1 主线程负责什么</h3><ul>
+<li><p>View 状态更新</p>
+</li>
+<li><p><code>performTraversals()</code></p>
+</li>
+<li><p>遍历 View 树</p>
+</li>
+<li><p>录制绘制命令</p>
+</li>
+<li><p>更新 RenderNode</p>
+</li>
+</ul>
+<h3 id="8-2-RenderThread-负责什么"><a href="#8-2-RenderThread-负责什么" class="headerlink" title="8.2 RenderThread 负责什么"></a>8.2 RenderThread 负责什么</h3><ul>
+<li><p>推进更下游硬件渲染执行</p>
+</li>
+<li><p>更靠近 GPU 提交路径</p>
+</li>
+</ul>
+<h3 id="8-3-三者链路图"><a href="#8-3-三者链路图" class="headerlink" title="8.3 三者链路图"></a>8.3 三者链路图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[主线程] --&gt; A1[View 状态更新]
+
+A --&gt; A2[performTraversals]
+
+A --&gt; A3[录制绘制命令]
+
+A --&gt; A4[更新 RenderNode]
+
+  
+
+A4 --&gt; B[RenderThread]
+
+B --&gt; B1[推进硬件渲染]
+
+  
+
+B1 --&gt; C[GPU]
+
+C --&gt; C1[变换]
+
+C --&gt; C2[采样]
+
+C --&gt; C3[混合]
+
+C --&gt; C4[裁剪]</pre></div>
+
+<hr>
+<h2 id="9-Surface、Buffer、BufferQueue、SurfaceFlinger"><a href="#9-Surface、Buffer、BufferQueue、SurfaceFlinger" class="headerlink" title="9. Surface、Buffer、BufferQueue、SurfaceFlinger"></a>9. Surface、Buffer、BufferQueue、SurfaceFlinger</h2><h3 id="9-1-Surface"><a href="#9-1-Surface" class="headerlink" title="9.1 Surface"></a>9.1 Surface</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>应用窗口图形输出的承载目标</p>
+</blockquote>
+<p>不是物理屏幕本身，而是中间承载面。</p>
+<hr>
+<h3 id="9-2-Buffer"><a href="#9-2-Buffer" class="headerlink" title="9.2 Buffer"></a>9.2 Buffer</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>真正存放某一帧图像数据的缓冲块</p>
+</blockquote>
+<hr>
+<h3 id="9-3-Surface-vs-Buffer"><a href="#9-3-Surface-vs-Buffer" class="headerlink" title="9.3 Surface vs Buffer"></a>9.3 Surface vs Buffer</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[Surface] --&gt; A1[输出承载目标]
+
+B[Buffer] --&gt; B1[实际存放一帧图像数据]</pre></div>
+
+<hr>
+<h3 id="9-4-双缓冲"><a href="#9-4-双缓冲" class="headerlink" title="9.4 双缓冲"></a>9.4 双缓冲</h3><ul>
+<li><p>前台 Buffer：当前给显示系统读</p>
+</li>
+<li><p>后台 Buffer：应用准备下一帧</p>
+</li>
+</ul>
+<p>后台写完后与前台交换。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[前台 Buffer&lt;br&#x2F;&gt;当前显示] &lt;--交换--&gt; B[后台 Buffer&lt;br&#x2F;&gt;正在写下一帧]</pre></div>
+
+<hr>
+<h3 id="9-5-三缓冲"><a href="#9-5-三缓冲" class="headerlink" title="9.5 三缓冲"></a>9.5 三缓冲</h3><p>三缓冲是在双缓冲基础上增加一个 Buffer，用于提高周转余地。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[Buffer A&lt;br&#x2F;&gt;当前显示]
+
+B[Buffer B&lt;br&#x2F;&gt;已准备好待消费]
+
+C[Buffer C&lt;br&#x2F;&gt;应用继续写下一帧]</pre></div>
+
+<p>关键点：</p>
+<ul>
+<li><p>增加弹性</p>
+</li>
+<li><p>减少等待</p>
+</li>
+<li><p>但可能增加延迟</p>
+</li>
+</ul>
+<hr>
+<h3 id="9-6-BufferQueue"><a href="#9-6-BufferQueue" class="headerlink" title="9.6 BufferQueue"></a>9.6 BufferQueue</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>管理多个 Buffer 在 Producer 和 Consumer 之间流转的队列机制</p>
+</blockquote>
+<p>核心职责：</p>
+<ul>
+<li><p>分配可写 Buffer</p>
+</li>
+<li><p>管理排队</p>
+</li>
+<li><p>交给 Consumer 消费</p>
+</li>
+<li><p>消费完归还复用</p>
+</li>
+</ul>
+<hr>
+<h3 id="9-7-BufferQueue-流转图"><a href="#9-7-BufferQueue-流转图" class="headerlink" title="9.7 BufferQueue 流转图"></a>9.7 BufferQueue 流转图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart LR
+
+A[Producer] --&gt; B[申请可写 Buffer]
+
+B --&gt; C[写入一帧内容]
+
+C --&gt; D[入队到 BufferQueue]
+
+D --&gt; E[Consumer 取走 Buffer]
+
+E --&gt; F[消费&#x2F;合成]
+
+F --&gt; G[归还 Buffer]
+
+G --&gt; B</pre></div>
+
+<hr>
+<h3 id="9-8-SurfaceFlinger"><a href="#9-8-SurfaceFlinger" class="headerlink" title="9.8 SurfaceFlinger"></a>9.8 SurfaceFlinger</h3><p>可以粗理解成：</p>
+<blockquote>
+<p>系统中负责把多个 Surface 统一合成为最终屏幕内容的核心服务</p>
+</blockquote>
+<p>系统里可能同时存在：</p>
+<ul>
+<li><p>App 主窗口</p>
+</li>
+<li><p>状态栏</p>
+</li>
+<li><p>输入法</p>
+</li>
+<li><p>弹窗</p>
+</li>
+<li><p>系统浮层</p>
+</li>
+</ul>
+<p>所以必须有系统级服务统一合成。</p>
+<hr>
+<h3 id="9-9-SurfaceFlinger-合成图"><a href="#9-9-SurfaceFlinger-合成图" class="headerlink" title="9.9 SurfaceFlinger 合成图"></a>9.9 SurfaceFlinger 合成图</h3><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart TD
+
+A[App Surface] --&gt; D[SurfaceFlinger]
+
+B[状态栏 Surface] --&gt; D
+
+C[输入法 &#x2F; 弹窗 &#x2F; 系统浮层 Surface] --&gt; D
+
+D --&gt; E[统一合成]
+
+E --&gt; F[最终屏幕输出]</pre></div>
+
+<hr>
+<h2 id="10-一帧从应用到屏幕的显示链路图"><a href="#10-一帧从应用到屏幕的显示链路图" class="headerlink" title="10. 一帧从应用到屏幕的显示链路图"></a>10. 一帧从应用到屏幕的显示链路图</h2><div class="mermaid-wrap"><pre class="mermaid-src" hidden>flowchart TD
+
+A[View 状态变化] --&gt; B[invalidate &#x2F; requestLayout]
+
+B --&gt; C[Choreographer]
+
+C --&gt; D[ViewRootImpl]
+
+D --&gt; E[performTraversals]
+
+E --&gt; F[主线程录制绘制命令]
+
+F --&gt; G[RenderThread]
+
+G --&gt; H[GPU]
+
+H --&gt; I[写入 Buffer]
+
+I --&gt; J[BufferQueue]
+
+J --&gt; K[SurfaceFlinger]
+
+K --&gt; L[显示到屏幕]</pre></div>
+
+<hr>
+<h2 id="11-最容易混淆的概念"><a href="#11-最容易混淆的概念" class="headerlink" title="11. 最容易混淆的概念"></a>11. 最容易混淆的概念</h2><h3 id="11-1-invalidate-vs-requestLayout"><a href="#11-1-invalidate-vs-requestLayout" class="headerlink" title="11.1 invalidate() vs requestLayout()"></a>11.1 <code>invalidate()</code> vs <code>requestLayout()</code></h3><ul>
+<li><p><code>invalidate()</code>：内容重绘</p>
+</li>
+<li><p><code>requestLayout()</code>：布局重算</p>
+</li>
+</ul>
+<h3 id="11-2-Choreographer-vs-ViewRootImpl"><a href="#11-2-Choreographer-vs-ViewRootImpl" class="headerlink" title="11.2 Choreographer vs ViewRootImpl"></a>11.2 <code>Choreographer</code> vs <code>ViewRootImpl</code></h3><ul>
+<li><p><code>Choreographer</code>：帧时机调度</p>
+</li>
+<li><p><code>ViewRootImpl</code>：统一遍历 View 树</p>
+</li>
+</ul>
+<h3 id="11-3-Surface-vs-Buffer"><a href="#11-3-Surface-vs-Buffer" class="headerlink" title="11.3 Surface vs Buffer"></a>11.3 <code>Surface</code> vs <code>Buffer</code></h3><ul>
+<li><p><code>Surface</code>：输出承载目标</p>
+</li>
+<li><p><code>Buffer</code>：实际帧数据载体</p>
+</li>
+</ul>
+<h3 id="11-4-应用绘制-vs-系统合成"><a href="#11-4-应用绘制-vs-系统合成" class="headerlink" title="11.4 应用绘制 vs 系统合成"></a>11.4 应用绘制 vs 系统合成</h3><ul>
+<li><p>应用绘制：产出自己窗口内容</p>
+</li>
+<li><p>系统合成：把所有窗口内容合成最终屏幕</p>
+</li>
+</ul>
+<hr>
+<h2 id="12-复习速记图"><a href="#12-复习速记图" class="headerlink" title="12. 复习速记图"></a>12. 复习速记图</h2><div class="mermaid-wrap"><pre class="mermaid-src" hidden>mindmap
+  root((Android 渲染主链路))
+    View 更新入口
+      invalidate
+      requestLayout
+    帧调度
+      VSYNC
+      Choreographer
+    View 树遍历
+      ViewRootImpl
+      performTraversals
+      measure
+      layout
+      draw
+    渲染执行
+      主线程录制命令
+      RenderNode
+      RenderThread
+      GPU
+    显示缓冲
+      Surface
+      Buffer
+      双缓冲
+      三缓冲
+      BufferQueue
+    最终显示
+      SurfaceFlinger
+      多 Surface 合成
+      物理屏幕</pre></div>
+
+<hr>
+<h2 id="13-一句话总复习"><a href="#13-一句话总复习" class="headerlink" title="13. 一句话总复习"></a>13. 一句话总复习</h2><blockquote>
+<p>当 View 状态变化时，先通过 <code>invalidate()</code> 或 <code>requestLayout()</code> 发起更新请求；<code>Choreographer</code> 在 VSYNC 对应的帧时机调度；<code>ViewRootImpl</code> 执行 <code>performTraversals()</code>，主线程遍历 View 树并录制绘制命令、更新 RenderNode；随后 RenderThread 和 GPU 执行图形工作，把一帧结果写入 Surface 对应的 Buffer；Buffer 通过 BufferQueue 在生产者和消费者之间流转；最后由 SurfaceFlinger 把多个 Surface 统一合成为最终屏幕画面。</p>
+</blockquote>
+<hr>
+<h2 id="14-最重要的-10-句话"><a href="#14-最重要的-10-句话" class="headerlink" title="14. 最重要的 10 句话"></a>14. 最重要的 10 句话</h2><ol>
+<li><p>View 变化不会立刻直接改物理屏幕</p>
+</li>
+<li><p><code>invalidate()</code> 管内容重绘，<code>requestLayout()</code> 管布局重算</p>
+</li>
+<li><p>VSYNC 提供帧节拍</p>
+</li>
+<li><p><code>Choreographer</code> 负责帧时机调度</p>
+</li>
+<li><p><code>ViewRootImpl</code> 负责统一遍历 View 树</p>
+</li>
+<li><p><code>performTraversals()</code> 按需推动 <code>measure/layout/draw</code></p>
+</li>
+<li><p>主线程更多是在组织和录制绘制描述，不是直接输出最终屏幕像素</p>
+</li>
+<li><p>RenderThread 和 GPU 负责更下游图形执行</p>
+</li>
+<li><p>应用结果先进入 <code>Surface</code> &#x2F; <code>Buffer</code></p>
+</li>
+<li><p>最终由 <code>SurfaceFlinger</code> 合成多个 Surface 显示到屏幕</p>
+</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/">https://bravestsnail.github.io/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</div></div><div class="info-2"><div class="info-item-1">2026 年 12 月，我们把 Google AI Pro 账号里的 Colab 计算单元用在了 MiniMax H3 视频生成上。最初是在私人笔记本里手动连接 GPU、安装环境、生成再关机，最后变成了 Gemini 或 Codex 调用的 MCP。12 月 21 日，Gemini 成功复用网页端连上的 A100 80GB，生成雪山日出短片、直传 Google Drive，并自动释放了实例。Gemini 验证对话 · 雪山日出成片 先用私人 Colab 工作台跑通模型工作台有三个单元：初始化环境和下载权重、生成并预览 MP4、释放 GPU。12 月 16 日曾在网页端拿到 A100-SXM4-80GB，跑通了这条流程。后来 Codex 入口也在 A100 40GB 上成功生成并上传了同一题材的视频。A100 加 High-RAM 可以提交申请，实际显存以运行时的 nvidia-smi 为准。Colab 的 GPU 类型和余量会变化，High-RAM 选的是主机内存配置。私人视频工作台 · Colab 资源限制说明 模型侧固定 ComfyUI v0.49.0，使用 MiniMax ...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E6%80%BB%E8%A7%88"><span class="toc-number">1.</span> <span class="toc-text">1. 总览</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E4%B8%80%E5%B8%A7%E5%AE%8C%E6%95%B4%E4%B8%BB%E9%93%BE%E8%B7%AF%E5%9B%BE"><span class="toc-number">2.</span> <span class="toc-text">2. 一帧完整主链路图</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-View-%E6%9B%B4%E6%96%B0%E5%85%A5%E5%8F%A3"><span class="toc-number">3.</span> <span class="toc-text">3. View 更新入口</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-invalidate"><span class="toc-number">3.1.</span> <span class="toc-text">3.1 invalidate()</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-requestLayout"><span class="toc-number">3.2.</span> <span class="toc-text">3.2 requestLayout()</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-invalidate-vs-requestLayout"><span class="toc-number">3.3.</span> <span class="toc-text">3.3 invalidate() vs requestLayout()</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-%E5%B8%A7%E8%B0%83%E5%BA%A6%EF%BC%9AVSYNC%E3%80%81Choreographer%E3%80%81ViewRootImpl"><span class="toc-number">4.</span> <span class="toc-text">4. 帧调度：VSYNC、Choreographer、ViewRootImpl</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-VSYNC"><span class="toc-number">4.1.</span> <span class="toc-text">4.1 VSYNC</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-Choreographer"><span class="toc-number">4.2.</span> <span class="toc-text">4.2 Choreographer</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-ViewRootImpl"><span class="toc-number">4.3.</span> <span class="toc-text">4.3 ViewRootImpl</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E4%B8%89%E8%80%85%E5%85%B3%E7%B3%BB%E5%9B%BE"><span class="toc-number">4.4.</span> <span class="toc-text">4.4 三者关系图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-performTraversals-%E4%B8%8E-measure-layout-draw"><span class="toc-number">5.</span> <span class="toc-text">5. performTraversals() 与 measure&#x2F;layout&#x2F;draw</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-performTraversals"><span class="toc-number">5.1.</span> <span class="toc-text">5.1 performTraversals()</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-measure-layout-draw"><span class="toc-number">5.2.</span> <span class="toc-text">5.2 measure&#x2F;layout&#x2F;draw</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E9%81%8D%E5%8E%86%E5%88%A4%E6%96%AD%E5%9B%BE"><span class="toc-number">5.3.</span> <span class="toc-text">5.3 遍历判断图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-CPU-%E4%B8%8E-GPU-%E5%88%86%E5%B7%A5"><span class="toc-number">6.</span> <span class="toc-text">6. CPU 与 GPU 分工</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-CPU-%E6%9B%B4%E5%81%8F%E5%81%9A%E4%BB%80%E4%B9%88"><span class="toc-number">6.1.</span> <span class="toc-text">6.1 CPU 更偏做什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-GPU-%E6%9B%B4%E5%81%8F%E5%81%9A%E4%BB%80%E4%B9%88"><span class="toc-number">6.2.</span> <span class="toc-text">6.2 GPU 更偏做什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E5%88%86%E5%B7%A5%E5%9B%BE"><span class="toc-number">6.3.</span> <span class="toc-text">6.3 分工图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#7-%E7%A1%AC%E4%BB%B6%E5%8A%A0%E9%80%9F%E3%80%81DisplayList%E3%80%81RenderNode"><span class="toc-number">7.</span> <span class="toc-text">7. 硬件加速、DisplayList、RenderNode</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E7%A1%AC%E4%BB%B6%E5%8A%A0%E9%80%9F%E6%94%B9%E5%8F%98%E4%BA%86%E4%BB%80%E4%B9%88"><span class="toc-number">7.1.</span> <span class="toc-text">7.1 硬件加速改变了什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-DisplayList"><span class="toc-number">7.2.</span> <span class="toc-text">7.2 DisplayList</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-RenderNode"><span class="toc-number">7.3.</span> <span class="toc-text">7.3 RenderNode</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-%E5%BD%95%E5%88%B6%E4%B8%8E%E6%89%A7%E8%A1%8C%E5%9B%BE"><span class="toc-number">7.4.</span> <span class="toc-text">7.4 录制与执行图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#8-%E4%B8%BB%E7%BA%BF%E7%A8%8B%E3%80%81RenderThread%E3%80%81GPU"><span class="toc-number">8.</span> <span class="toc-text">8. 主线程、RenderThread、GPU</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-%E4%B8%BB%E7%BA%BF%E7%A8%8B%E8%B4%9F%E8%B4%A3%E4%BB%80%E4%B9%88"><span class="toc-number">8.1.</span> <span class="toc-text">8.1 主线程负责什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-RenderThread-%E8%B4%9F%E8%B4%A3%E4%BB%80%E4%B9%88"><span class="toc-number">8.2.</span> <span class="toc-text">8.2 RenderThread 负责什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-3-%E4%B8%89%E8%80%85%E9%93%BE%E8%B7%AF%E5%9B%BE"><span class="toc-number">8.3.</span> <span class="toc-text">8.3 三者链路图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#9-Surface%E3%80%81Buffer%E3%80%81BufferQueue%E3%80%81SurfaceFlinger"><span class="toc-number">9.</span> <span class="toc-text">9. Surface、Buffer、BufferQueue、SurfaceFlinger</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#9-1-Surface"><span class="toc-number">9.1.</span> <span class="toc-text">9.1 Surface</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-2-Buffer"><span class="toc-number">9.2.</span> <span class="toc-text">9.2 Buffer</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-3-Surface-vs-Buffer"><span class="toc-number">9.3.</span> <span class="toc-text">9.3 Surface vs Buffer</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-4-%E5%8F%8C%E7%BC%93%E5%86%B2"><span class="toc-number">9.4.</span> <span class="toc-text">9.4 双缓冲</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-5-%E4%B8%89%E7%BC%93%E5%86%B2"><span class="toc-number">9.5.</span> <span class="toc-text">9.5 三缓冲</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-6-BufferQueue"><span class="toc-number">9.6.</span> <span class="toc-text">9.6 BufferQueue</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-7-BufferQueue-%E6%B5%81%E8%BD%AC%E5%9B%BE"><span class="toc-number">9.7.</span> <span class="toc-text">9.7 BufferQueue 流转图</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-8-SurfaceFlinger"><span class="toc-number">9.8.</span> <span class="toc-text">9.8 SurfaceFlinger</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-9-SurfaceFlinger-%E5%90%88%E6%88%90%E5%9B%BE"><span class="toc-number">9.9.</span> <span class="toc-text">9.9 SurfaceFlinger 合成图</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#10-%E4%B8%80%E5%B8%A7%E4%BB%8E%E5%BA%94%E7%94%A8%E5%88%B0%E5%B1%8F%E5%B9%95%E7%9A%84%E6%98%BE%E7%A4%BA%E9%93%BE%E8%B7%AF%E5%9B%BE"><span class="toc-number">10.</span> <span class="toc-text">10. 一帧从应用到屏幕的显示链路图</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#11-%E6%9C%80%E5%AE%B9%E6%98%93%E6%B7%B7%E6%B7%86%E7%9A%84%E6%A6%82%E5%BF%B5"><span class="toc-number">11.</span> <span class="toc-text">11. 最容易混淆的概念</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#11-1-invalidate-vs-requestLayout"><span class="toc-number">11.1.</span> <span class="toc-text">11.1 invalidate() vs requestLayout()</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-2-Choreographer-vs-ViewRootImpl"><span class="toc-number">11.2.</span> <span class="toc-text">11.2 Choreographer vs ViewRootImpl</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-3-Surface-vs-Buffer"><span class="toc-number">11.3.</span> <span class="toc-text">11.3 Surface vs Buffer</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-4-%E5%BA%94%E7%94%A8%E7%BB%98%E5%88%B6-vs-%E7%B3%BB%E7%BB%9F%E5%90%88%E6%88%90"><span class="toc-number">11.4.</span> <span class="toc-text">11.4 应用绘制 vs 系统合成</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#12-%E5%A4%8D%E4%B9%A0%E9%80%9F%E8%AE%B0%E5%9B%BE"><span class="toc-number">12.</span> <span class="toc-text">12. 复习速记图</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#13-%E4%B8%80%E5%8F%A5%E8%AF%9D%E6%80%BB%E5%A4%8D%E4%B9%A0"><span class="toc-number">13.</span> <span class="toc-text">13. 一句话总复习</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#14-%E6%9C%80%E9%87%8D%E8%A6%81%E7%9A%84-10-%E5%8F%A5%E8%AF%9D"><span class="toc-number">14.</span> <span class="toc-text">14. 最重要的 10 句话</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

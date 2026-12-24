@@ -1,0 +1,795 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Android 应用内存性能监控与优化实战 | BravestSnail's Blog</title><meta name="author" content="BravestSnail"><meta name="copyright" content="BravestSnail"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="项 值    分析对象 com.example.ota（OTA 应用 应用端）   设备 :5555，RK3588 示例固件，Android 15（AP3A.241005.015.A2，userdebug）   分支 em-stable-v2    1. 分析目标给 OTA 应用 应用端做一次内存占用画像，看哪些是能及时释放的、哪些是正常占用，把真问题挑出来修掉。 思路是先看宏观判断到底有没">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Android 应用内存性能监控与优化实战">
+<meta property="og:url" content="https://bravestsnail.github.io/2026/07/14/posts/Android%20%E5%BA%94%E7%94%A8%E5%86%85%E5%AD%98%E6%80%A7%E8%83%BD%E7%9B%91%E6%8E%A7%E4%B8%8E%E4%BC%98%E5%8C%96%E5%AE%9E%E6%88%98/index.html">
+<meta property="og:site_name" content="BravestSnail&#39;s Blog">
+<meta property="og:description" content="项 值    分析对象 com.example.ota（OTA 应用 应用端）   设备 :5555，RK3588 示例固件，Android 15（AP3A.241005.015.A2，userdebug）   分支 em-stable-v2    1. 分析目标给 OTA 应用 应用端做一次内存占用画像，看哪些是能及时释放的、哪些是正常占用，把真问题挑出来修掉。 思路是先看宏观判断到底有没">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://bravestsnail.github.io/images/avatar.png">
+<meta property="article:published_time" content="2026-07-14T04:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T07:24:41.051Z">
+<meta property="article:author" content="BravestSnail">
+<meta property="article:tag" content="Android">
+<meta property="article:tag" content="内存">
+<meta property="article:tag" content="性能优化">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://bravestsnail.github.io/images/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Android 应用内存性能监控与优化实战",
+  "url": "https://bravestsnail.github.io/2026/07/14/posts/Android%20%E5%BA%94%E7%94%A8%E5%86%85%E5%AD%98%E6%80%A7%E8%83%BD%E7%9B%91%E6%8E%A7%E4%B8%8E%E4%BC%98%E5%8C%96%E5%AE%9E%E6%88%98/",
+  "image": "https://bravestsnail.github.io/images/avatar.png",
+  "datePublished": "2026-07-14T04:00:00.000Z",
+  "dateModified": "2026-12-24T07:24:41.051Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "BravestSnail",
+      "url": "https://bravestsnail.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/favicon.ico"><link rel="canonical" href="https://bravestsnail.github.io/2026/07/14/posts/Android%20%E5%BA%94%E7%94%A8%E5%86%85%E5%AD%98%E6%80%A7%E8%83%BD%E7%9B%91%E6%8E%A7%E4%B8%8E%E4%BC%98%E5%8C%96%E5%AE%9E%E6%88%98/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 6 || hour >= 18
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":520,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Android 应用内存性能监控与优化实战',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/dir-tree.css"><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 8.1.1"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/favicon.ico" alt="Logo"><span class="site-name">BravestSnail's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">Android 应用内存性能监控与优化实战</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> Home</span></a></div><div class="menus_item"><a class="site-page" href="/posts/"><i class="fa-fw fas fa-archive"></i><span> Posts</span></a></div><div class="menus_item"><a class="site-page" href="/learn/"><i class="fa-fw fas fa-book"></i><span> Learn</span></a></div><div class="menus_item"><a class="site-page" href="/note/"><i class="fa-fw fas fa-sticky-note"></i><span> Note</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> Categories</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> Tags</span></a></div></div><button type="button" class="ts-nav-theme-btn" id="ts-nav-theme-toggle" role="switch" aria-checked="false" aria-label="切换日夜模式" title="切换日夜模式"><span class="ts-nav-theme-thumb" aria-hidden="true"></span><span class="ts-nav-theme-icon ts-nav-theme-sun" aria-hidden="true"><i class="fas fa-sun"></i></span><span class="ts-nav-theme-icon ts-nav-theme-moon" aria-hidden="true"><i class="fas fa-moon"></i></span></button><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">Android 应用内存性能监控与优化实战</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-07-14T04:00:00.000Z" title="发表于 2026-07-14 12:00:00">2026-07-14</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-24T07:24:41.051Z" title="更新于 2026-12-24 15:24:41">2026-12-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/posts/">posts</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div><article class="container post-content" id="article-container"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分析对象</td>
+<td><code>com.example.ota</code>（OTA 应用 应用端）</td>
+</tr>
+<tr>
+<td>设备</td>
+<td><DEVICE_IP>:5555，RK3588 示例固件，Android 15（AP3A.241005.015.A2，userdebug）</td>
+</tr>
+<tr>
+<td>分支</td>
+<td>em-stable-v2</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="1-分析目标"><a href="#1-分析目标" class="headerlink" title="1. 分析目标"></a>1. 分析目标</h2><p>给 OTA 应用 应用端做一次内存占用画像，看哪些是能及时释放的、哪些是正常占用，把真问题挑出来修掉。</p>
+<p>思路是先看宏观判断到底有没有异常区域，再决定要不要下钻到 Java 堆 hprof &#x2F; Native 堆 heapprofd 这种重型手段，而不是上来就抓堆。有一点要先说清楚：<strong>RSS 大不等于内存问题</strong>。优化真正要盯的是 Private_Dirty（私有匿名脏页，占着不还），RSS 里大头是和全系统共享的代码页，每个进程都重复算一遍，拿它说事没意义。</p>
+<hr>
+<h2 id="2-用到的工具"><a href="#2-用到的工具" class="headerlink" title="2. 用到的工具"></a>2. 用到的工具</h2><table>
+<thead>
+<tr>
+<th>工具 &#x2F; 数据源</th>
+<th>作用</th>
+<th>本次关键产出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>dumpsys meminfo &lt;pid&gt;</code></td>
+<td>进程内存区域构成</td>
+<td>PSS 41MB、Java 堆 3.7MB、Native 8.5MB、Graphics 0</td>
+</tr>
+<tr>
+<td><code>/proc/&lt;pid&gt;/smaps_rollup</code></td>
+<td>私有&#x2F;共享页分解，判断是否真有问题</td>
+<td>Private_Dirty 21MB、Pss_Shmem 390KB、Shared_Clean 108MB</td>
+</tr>
+<tr>
+<td><code>showmap -a &lt;pid&gt;</code></td>
+<td>映射级共享 vs 私有</td>
+<td>RSS 虚高主因是共享系统代码（boot.oat&#x2F;framework.jar&#x2F;.so）</td>
+</tr>
+<tr>
+<td><code>/proc/&lt;pid&gt;/task/*/comm</code></td>
+<td>线程名清点</td>
+<td>80 线程里 34 个 <code>RxCachedThreadScheduler</code>（RxJava io）</td>
+</tr>
+<tr>
+<td><code>/proc/&lt;pid&gt;/task/*/wchan</code> + <code>stack</code></td>
+<td>线程阻塞原因</td>
+<td>34 个全在 <code>futex_wait_queue</code>（Java 层 park，不是 socket）</td>
+</tr>
+<tr>
+<td><code>kill -3</code>（SIGQUIT）→ <code>/data/anr/trace_NN</code></td>
+<td>ART 线程转储</td>
+<td>栈都停在 <code>ScheduledThreadPoolExecutor$DelayedWorkQueue.take()</code></td>
+</tr>
+<tr>
+<td>线程持久性测试</td>
+<td>等 80s（&gt;RxJava io 60s keepalive）复采</td>
+<td>34→34 不回收</td>
+</tr>
+<tr>
+<td>源码静态审查</td>
+<td>定位反模式</td>
+<td>EchoPenService scope 不 cancel、onTerminate 死清理等</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="3-宏观画像：进程其实挺精瘦"><a href="#3-宏观画像：进程其实挺精瘦" class="headerlink" title="3. 宏观画像：进程其实挺精瘦"></a>3. 宏观画像：进程其实挺精瘦</h2><h3 id="3-1-dumpsys-meminfo"><a href="#3-1-dumpsys-meminfo" class="headerlink" title="3.1 dumpsys meminfo"></a>3.1 dumpsys meminfo</h3><p>采集：<code>adb shell &quot;dumpsys meminfo 5865&quot;</code></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br></pre></td><td class="code"><pre><span class="line">Applications Memory Usage (in Kilobytes):</span><br><span class="line">Uptime: 196838 Realtime: 196838</span><br><span class="line"></span><br><span class="line">** MEMINFO in pid 5865 [com.example.ota] **</span><br><span class="line">                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap</span><br><span class="line">                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free</span><br><span class="line">                ------   ------   ------   ------   ------   ------   ------   ------</span><br><span class="line">  Native Heap     8493     8468        0        0    12656    18792     9985     4984</span><br><span class="line">  Dalvik Heap     2912     2848        0        0    10444     8511     4256     4255</span><br><span class="line"> Dalvik Other     2121     1768        0        0     3212</span><br><span class="line">        Stack     3928     3928        0        0     3932</span><br><span class="line">       Ashmem        6        0        0        0      572</span><br><span class="line">    Other dev      140        0      140        0      456</span><br><span class="line">     .so mmap     2904      156        0        0    57168</span><br><span class="line">    .jar mmap      742        0        0        0    39272</span><br><span class="line">    .apk mmap      586        0       60        0     2056</span><br><span class="line">    .ttf mmap       49        0        0        0      440</span><br><span class="line">    .dex mmap    12952       16    12932        0    13884</span><br><span class="line">    .oat mmap      216        0        0        0    12892</span><br><span class="line">    .art mmap     1116      864        8        0    30028</span><br><span class="line">   Other mmap     1347        4      704        0     4212</span><br><span class="line">      Unknown     1372     1192      176        0     2700</span><br><span class="line">        TOTAL    38884    19244    14020        0   193924    27303    14241     9239</span><br><span class="line"></span><br><span class="line"> App Summary</span><br><span class="line">                       Pss(KB)                        Rss(KB)</span><br><span class="line">                        ------                         ------</span><br><span class="line">           Java Heap:     3720                          40472</span><br><span class="line">         Native Heap:     8468                          12656</span><br><span class="line">                Code:    13164                         126432   ← RSS 126MB，但 PSS 才 13MB（共享代码）</span><br><span class="line">               Stack:     3928                           3932</span><br><span class="line">            Graphics:        0                              0   ← 没渲染（MainActivity 已不在）</span><br><span class="line">       Private Other:     3984</span><br><span class="line">              System:     5620</span><br><span class="line">             Unknown:                                   10432</span><br><span class="line"></span><br><span class="line">           TOTAL PSS:    38884            TOTAL RSS:   193924      TOTAL SWAP (KB):        0</span><br><span class="line"></span><br><span class="line"> Objects</span><br><span class="line">               Views:       24         ViewRootImpl:        0</span><br><span class="line">         AppContexts:        5           Activities:        0</span><br><span class="line">              Assets:       43        AssetManagers:        0</span><br><span class="line">       Local Binders:      303        Proxy Binders:  42</span><br><span class="line">       Parcel memory:       26         Parcel count:  101</span><br><span class="line">    Death Recipients:        2             WebViews:  0</span><br><span class="line"></span><br><span class="line"> SQL</span><br><span class="line">         MEMORY_USED:      107</span><br><span class="line">  PAGECACHE_OVERFLOW:       46          MALLOC_SIZE:  46</span><br><span class="line"></span><br><span class="line"> DATABASES  (pgsz dbsz Lookahead  hits  misses  cachesize  Dbname)</span><br><span class="line"> PER CONNECTION STATS</span><br><span class="line">         4       36           62   868   889     5  /data/user/0/com.example.ota/databases/file_downloader_db</span><br><span class="line">POOL STATS  (hits  misses  cachesize  Dbname)</span><br><span class="line">            868   890   1758  /data/user/0/com.example.ota/databases/file_downloader_db</span><br></pre></td></tr></table></figure>
+
+<p>几个点：Code 区 RSS 126MB 但 PSS 只有 13MB，都是和全系统共享的代码页；Graphics&#x3D;0、Activities&#x3D;0，是后台服务态没在渲染；Java Heap Alloc 4.2MB &#x2F; Free 4.2MB，一半空闲；Native Heap Alloc 10MB。Objects 区 Views&#x3D;24、Activities&#x3D;0、Local Binders&#x3D;303。</p>
+<h3 id="3-2-proc-pid-smaps-rollup（最关键的一组数）"><a href="#3-2-proc-pid-smaps-rollup（最关键的一组数）" class="headerlink" title="3.2 &#x2F;proc&#x2F;pid&#x2F;smaps_rollup（最关键的一组数）"></a>3.2 &#x2F;proc&#x2F;pid&#x2F;smaps_rollup（最关键的一组数）</h3><p>采集：<code>adb shell &quot;cat /proc/5865/smaps_rollup&quot;</code></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">Rss:              196916 kB</span><br><span class="line">Pss:               41870 kB</span><br><span class="line">Pss_Dirty:         22596 kB</span><br><span class="line">Pss_Anon:          22589 kB</span><br><span class="line">Pss_File:          18890 kB</span><br><span class="line">Pss_Shmem:           390 kB</span><br><span class="line">Shared_Clean:     110260 kB</span><br><span class="line">Shared_Dirty:      50632 kB</span><br><span class="line">Private_Clean:     14228 kB</span><br><span class="line">Private_Dirty:     21796 kB</span><br><span class="line">Swap:                  0 kB</span><br><span class="line">SwapPss:               0 kB</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>值</th>
+<th>判读</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>PSS</td>
+<td>41 MB</td>
+<td>真实占用，精瘦</td>
+</tr>
+<tr>
+<td>RSS</td>
+<td>193 MB</td>
+<td>虚高；Shared_Clean&#x3D;108MB 是共享代码页</td>
+</tr>
+<tr>
+<td><strong>Private_Dirty</strong></td>
+<td>21 MB</td>
+<td>真正占着不还的部分，优化的靶子</td>
+</tr>
+<tr>
+<td>Pss_Shmem (ashmem)</td>
+<td>390 KB</td>
+<td>很小，健康</td>
+</tr>
+<tr>
+<td>Java Heap</td>
+<td>3.7 MB（Alloc 4.2 &#x2F; Free 4.2）</td>
+<td>小，一半空闲</td>
+</tr>
+<tr>
+<td>Native Heap</td>
+<td>8.5 MB（Alloc 10 MB）</td>
+<td>适中</td>
+</tr>
+<tr>
+<td>Graphics</td>
+<td>0</td>
+<td>后台服务态没渲染</td>
+</tr>
+</tbody></table>
+<p>PSS 41MB、ashmem 390KB、Private_Dirty 21MB，进程本身是精瘦的。RSS 193MB 那个吓人的数是共享代码页的假象，不是这个进程能优化的。所以这里就没必要再上 hprof&#x2F;heapprofd 抓堆了，转去看线程和代码。</p>
+<hr>
+<h2 id="4-线程级定位"><a href="#4-线程级定位" class="headerlink" title="4. 线程级定位"></a>4. 线程级定位</h2><h3 id="4-1-一个显眼点：34-个-RxJava-io-线程空挂"><a href="#4-1-一个显眼点：34-个-RxJava-io-线程空挂" class="headerlink" title="4.1 一个显眼点：34 个 RxJava io 线程空挂"></a>4.1 一个显眼点：34 个 RxJava io 线程空挂</h3><p>线程清点（<code>adb shell &quot;for t in $(ls /proc/5865/task); do cat /proc/5865/task/$t/comm; done&quot; | sort | uniq -c | sort -rn</code>，共 80 个）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">34 RxCachedThreadS          ← RxJava io 线程池，全在 futex_wait</span><br><span class="line">  3 DefaultDispatch          ← 协程，正常</span><br><span class="line">  2 binder:5865_1</span><br><span class="line">  2 Okio Watchdog</span><br><span class="line">  2 OkHttp Connecti</span><br><span class="line">  1 com.example.ota (main)</span><br><span class="line">  1 RxSchedulerPurg          ← RxJava purge 线程，健康</span><br><span class="line">  1 RxCachedWorkerP          ← RxJava io 池驱逐线程，健康</span><br><span class="line">  1 RenderThread / SurfaceSyncGrou / hwuiTask0 / hwuiTask1</span><br><span class="line">  1 Signal Catcher / Jit thread pool / HeapTaskDaemon / Profile Saver</span><br><span class="line">  1 FinalizerDaemon / FinalizerWatchd / ReferenceQueueD / queued-work-loo</span><br><span class="line">  1 HwBinder:5865_1</span><br><span class="line">  1 binder:5865_2 .. binder:5865_F（共 13 个 binder）</span><br><span class="line">  1 mali-event-hand / mali-mem-purge / perfetto_hprof_</span><br><span class="line">  1 pool-6-thread-1/2/3</span><br><span class="line">  1 a.ifpserver.com</span><br><span class="line">  1 re-initialized&gt;</span><br></pre></td></tr></table></figure>
+
+<p>34 个 io 线程的阻塞原因（逐个采 <code>cat /proc/5865/task/&lt;tid&gt;/wchan</code>）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">wchan 计数：   34 futex_wait_queue     ← 全部阻塞在 futex（Java 层 park，不是 socket read）</span><br></pre></td></tr></table></figure>
+
+<p>代表性内核栈（<code>cat /proc/5865/task/5928/stack</code>，34 个都一样）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">[&lt;0&gt;] futex_wait_queue+0x80/0x100</span><br><span class="line">[&lt;0&gt;] futex_wait+0xf0/0x2a4</span><br><span class="line">[&lt;0&gt;] do_futex+0x88/0x27c</span><br><span class="line">[&lt;0&gt;] __arm64_sys_futex+0x138/0x188</span><br><span class="line">[&lt;0&gt;] invoke_syscall+0x58/0x118</span><br><span class="line">[&lt;0&gt;] el0_svc_common+0x88/0xf4</span><br><span class="line">[&lt;0&gt;] do_el0_svc+0x24/0x80</span><br><span class="line">[&lt;0&gt;] el0_svc+0x2c/0x90</span><br><span class="line">[&lt;0&gt;] el0t_64_sync_handler+0x68/0xb4</span><br><span class="line">[&lt;0&gt;] el0t_64_sync+0x1a4/0x1a8</span><br></pre></td></tr></table></figure>
+
+<p>一个后台服务没有 Activity，却挂着 34 个 io 线程，是唯一看着不对劲的地方。Stack 那 3.9MB（Private_Dirty）主要就是这批线程。</p>
+<h3 id="4-2-诊断过程（这里走过一次弯路）"><a href="#4-2-诊断过程（这里走过一次弯路）" class="headerlink" title="4.2 诊断过程（这里走过一次弯路）"></a>4.2 诊断过程（这里走过一次弯路）</h3><p><strong>第一轮推断（只看了持久性 + wchan，没抓栈）</strong></p>
+<p>持久性测试：间隔 80s 采两次 <code>/proc/5865/task/*/comm | grep -c RxCachedThreadS</code>，超过 RxJava io 默认 60s keepalive：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">T0:  总线程 77,  RxCachedThreadScheduler 34</span><br><span class="line">     ↓ sleep 80s（&gt; 60s io keepalive）</span><br><span class="line">T1:  总线程 80,  RxCachedThreadScheduler 34   ← 不回收（线程数甚至还略增）</span><br></pre></td></tr></table></figure>
+
+<p>34 个全在 <code>futex_wait</code>，80s 后还是 34 个。当时第一反应判断错了：以为是某个”永不终止的订阅”把线程挂住了（held subscription），怀疑是那几处 fire-and-forget 的 <code>postXxxInfo().subscribe()</code> 没释放，打算加 <code>timeout + Disposable</code>。</p>
+<p><strong>第二轮抓栈（kill -3 SIGQUIT → &#x2F;data&#x2F;anr&#x2F;trace_01），把上面的判断推翻了</strong></p>
+<p>转储头：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">----- pid 5865 at 2026-07-14 15:14:48 -----</span><br><span class="line">Cmd line: com.example.ota</span><br><span class="line">Build fingerprint: &#x27;example/rk3588/device:15/AP3A.241005.015.A2/20260629:userdebug/release-keys&#x27;</span><br><span class="line">ABI: &#x27;arm64&#x27;</span><br></pre></td></tr></table></figure>
+
+<p><code>RxCachedThreadScheduler-115</code> 完整栈（34 个都长这样）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line">&quot;RxCachedThreadScheduler-115&quot; daemon prio=5 tid=13 Waiting</span><br><span class="line">  | sysTid=8669 state=S schedstat=( 85440825 95998001 435 ) utm=6 stm=2 core=1</span><br><span class="line">  | stackSize=1037KB</span><br><span class="line">  at jdk.internal.misc.Unsafe.park(Native method)</span><br><span class="line">  - waiting on an unknown object</span><br><span class="line">  at java.util.concurrent.locks.LockSupport.park(LockSupport.java:341)</span><br><span class="line">  at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionNode.block(AbstractQueuedSynchronizer.java:506)</span><br><span class="line">  at java.util.concurrent.ForkJoinPool.unmanagedBlock(ForkJoinPool.java:3466)</span><br><span class="line">  at java.util.concurrent.ForkJoinPool.managedBlock(ForkJoinPool.java:3437)</span><br><span class="line">  at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(AbstractQueuedSynchronizer.java:1623)</span><br><span class="line">  at java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue.take(ScheduledThreadPoolExecutor.java:1176)</span><br><span class="line">  at java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue.take(ScheduledThreadPoolExecutor.java:905)</span><br><span class="line">  at java.util.concurrent.ThreadPoolExecutor.getTask(ThreadPoolExecutor.java:1071)</span><br><span class="line">  at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1131)</span><br><span class="line">  at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:644)</span><br><span class="line">  at java.lang.Thread.run(Thread.java:1012)</span><br></pre></td></tr></table></figure>
+
+<p>驱逐&#x2F;清理线程栈（确认 io 池机制在正常跑）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">&quot;RxCachedWorkerPoolEvictor-1&quot; daemon prio=5 tid=15 TimedWaiting</span><br><span class="line">  | sysTid=5926 schedstat=( 10871875 7161581 53 ) utm=0 stm=0</span><br><span class="line">  at jdk.internal.misc.Unsafe.park(Native method)</span><br><span class="line">  at java.util.concurrent.locks.LockSupport.parkNanos(LockSupport.java:252)</span><br><span class="line">  at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.awaitNanos(AbstractQueuedSynchronizer.java:1672)</span><br><span class="line">  at java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue.take(ScheduledThreadPoolExecutor.java:1188)   ← 等下次周期 tick</span><br><span class="line">  ...</span><br><span class="line"></span><br><span class="line">&quot;RxSchedulerPurge-1&quot; daemon prio=5 tid=16 TimedWaiting</span><br><span class="line">  | sysTid=5924 schedstat=( 427244065 201269208 2689 ) utm=28 stm=13   ← 已切换 2689 次，确实在周期性 purge</span><br><span class="line">  at ...parkNanos... at ...DelayedWorkQueue.take(1188)...</span><br></pre></td></tr></table></figure>
+
+<p>老号 vs 新号线程对比（<code>schedstat</code> 能看出历史复用次数，栈都停在 <code>take(1176)</code>）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">&quot;RxCachedThreadScheduler-37&quot;  tid=42 schedstat=( 384424280 423529256 2051 ) utm=25 stm=13   ← 旧号，2051 次切换，活了几个小时</span><br><span class="line">&quot;RxCachedThreadScheduler-85&quot;  tid=99 schedstat=( 343849125 425093033 1777 ) utm=23 stm=11   ← 旧号</span><br><span class="line">&quot;RxCachedThreadScheduler-125&quot; tid=50 schedstat=( 15393289 21864504 72 )    utm=1  stm=0    ← 新号，刚建</span><br><span class="line">&quot;RxCachedThreadScheduler-141&quot; tid=69 schedstat=( 14338332 9012459 89 )     utm=1  stm=0    ← 最新</span><br><span class="line">  以上 4 个栈都是: at ...DelayedWorkQueue.take(1176) → getTask → runWorker（空闲缓存 worker）</span><br></pre></td></tr></table></figure>
+
+<p>转储里出现的 io 线程名（计数器已经到 ~141，说明一直在建&#x2F;复用）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">RxCachedThreadScheduler-37, -46, -49, -50, -85, -115, -116, -117, -118, -119, -120,</span><br><span class="line">-121, -122, -123, -124, -125, -126, -127, -128, -129, -130, -132, -133, -136, -138, -140, -141</span><br><span class="line">（这次转储采到 27 个，和 /proc 的 34 个是一个量级）</span><br></pre></td></tr></table></figure>
+
+<p>34 个线程的栈全都停在 <code>DelayedWorkQueue.take()</code>，是 io 池的空闲缓存 worker，没有任何订阅代码在跑，<strong>不是 held subscription</strong>。再补充几点：</p>
+<ul>
+<li>驱逐线程 <code>RxCachedWorkerPoolEvictor-1</code> &#x2F; <code>RxSchedulerPurge-1</code> 是健康在跑的（parkNanos 等下次 tick；purge 已经 2689 次上下文切换）。</li>
+<li>线程名计数到 ~141（<code>-37</code>、<code>-85</code> 这些老号活了几个小时、schedstat 到 2000+ 次切换），说明进程内一直有周期性的 io 抖动，每隔 &lt;60s 就复用一次这些 worker，把它们的 60s 过期窗口重置了，所以 evictor 不会驱逐。</li>
+</ul>
+<p>所以这 34 个 RxJava io 线程是 <code>Schedulers.io()</code> 池的空闲缓存 worker，属于 RxJava 正常的缓存行为，栈占 ~1.9MB（Private_Dirty），不是泄漏。线程名到 141 只是”曾经建过多少个”，当前 live 的是 ~34 这个热工作集。</p>
+<p>这点也提醒一下：光看持久性和 wchan，很容易误判成 held subscription，抓一下栈结论就不一样了。</p>
+<h3 id="4-3-代码静态审查"><a href="#4-3-代码静态审查" class="headerlink" title="4.3 代码静态审查"></a>4.3 代码静态审查</h3><table>
+<thead>
+<tr>
+<th>反模式</th>
+<th>位置</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>委托协程 scope 永不 cancel</td>
+<td>EchoPenService.kt:22CoroutineScope by CoroutineScope(Dispatchers.IO)，onDestroy 漏 cancel()</td>
+<td>真 hygiene 问题（服务在跑），已修</td>
+</tr>
+<tr>
+<td>fire-and-forget postXxxInfo().subscribe()</td>
+<td>BaseUpdateManager.java:136&#x2F;224&#x2F;351&#x2F;395、UpgradeController.java:97 等</td>
+<td>走 Retrofit(onComplete 终止)&#x2F;Dubbo just(true)，本来就会释放 worker；加 timeout 不改变复用模式，不会让 34 变少，方案弃用</td>
+</tr>
+<tr>
+<td>静态 MD5 缓存无上界</td>
+<td>UpdateFileUtil.java:54-55</td>
+<td>键是文件路径，受升级包数限制，当前不泄漏</td>
+</tr>
+<tr>
+<td>Application 注册 receiver</td>
+<td>OTAApplication.java:78</td>
+<td>注册在 Application context，无 Activity 引用，不泄漏</td>
+</tr>
+<tr>
+<td>onTerminate 死清理</td>
+<td>OTAApplication.onTerminate → UpdateFactory.stop() → unSubscribe() → CompositeDisposable.clear()</td>
+<td>见：《Android RxLifecycle 运行期清理修复方案》</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="5-优化措施"><a href="#5-优化措施" class="headerlink" title="5. 优化措施"></a>5. 优化措施</h2><h3 id="5-1-已落地：EchoPenService-协程-scope-cancel"><a href="#5-1-已落地：EchoPenService-协程-scope-cancel" class="headerlink" title="5.1 已落地：EchoPenService 协程 scope cancel"></a>5.1 已落地：EchoPenService 协程 scope cancel</h3><p><code>EchoPenService</code> 委托的 <code>CoroutineScope(Dispatchers.IO)</code> 永不取消，<code>onDestroy()</code> 里放了 manager 和 listenerCache 的释放，但漏了 <code>cancel()</code>。<code>checkUpdate/startDownload/cancelDownload/startInstall</code> 都是 <code>launch{}</code> 挂在这个 scope 上，服务销毁时这些协程不会取消，而且通过结构化并发继承的 <code>HidHelper.aliveJob</code>（1s 轮询）也不会停。这个服务在目标设备上确实在跑（<code>dumpsys activity services</code> 确认过）。</p>
+<p>修复照仓库里已有的先例 <code>DeviceUpdateManager.kt</code>（<code>:71 import kotlinx.coroutines.cancel</code>、<code>:455 cancel(&quot;release&quot;)</code>）：</p>
+<p><code>src/main/java/com/example/ota/echopen/EchoPenService.kt</code>：</p>
+<figure class="highlight kotlin"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> kotlinx.coroutines.CoroutineScope</span><br><span class="line"><span class="keyword">import</span> kotlinx.coroutines.Dispatchers</span><br><span class="line"><span class="keyword">import</span> kotlinx.coroutines.cancel        <span class="comment">// 新增</span></span><br><span class="line"><span class="keyword">import</span> kotlinx.coroutines.launch</span><br><span class="line">...</span><br><span class="line"><span class="keyword">override</span> <span class="function"><span class="keyword">fun</span> <span class="title">onDestroy</span><span class="params">()</span></span> &#123;</span><br><span class="line">    <span class="keyword">super</span>.onDestroy()</span><br><span class="line">    Log.d(TAG, <span class="string">&quot;onDestroy&quot;</span>)</span><br><span class="line">    dongleManager?.release()</span><br><span class="line">    bleManager?.release()</span><br><span class="line">    listenerCache.clear()</span><br><span class="line">    cancel(<span class="string">&quot;onDestroy&quot;</span>)                  <span class="comment">// 新增：取消委托 scope 及其所有子协程</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>为什么这个修有用、而 onTerminate 那条死代码没用：<code>Service.onDestroy()</code> 是真机正常会触发的生命周期回调（服务被 stopService&#x2F;stopSelf 停掉时），不像 <code>Application.onTerminate()</code> 真机永远不会触发。这个修处理的是”服务停了、进程还活着”这种合法的泄漏场景；进程被 SIGKILL 时不会触发（无所谓，进程都没了）；服务常驻运行时也不触发（无所谓，scope 本来就该活着）。</p>
+<h3 id="5-2-评估后放弃：postXxxInfo-timeout-Disposable"><a href="#5-2-评估后放弃：postXxxInfo-timeout-Disposable" class="headerlink" title="5.2 评估后放弃：postXxxInfo timeout + Disposable"></a>5.2 评估后放弃：postXxxInfo timeout + Disposable</h3><p>放弃的依据：</p>
+<ol>
+<li><code>postXxxInfo</code> 返回 <code>Observable&lt;Boolean&gt;</code>，内部已经 <code>subscribeOn(io())</code>，源是会终止的（Retrofit <code>onComplete</code> 或 Dubbo <code>Observable.just(true)</code>，OkHttp 30s 超时），worker 完成就释放了。</li>
+<li>那 34 个空挂线程是 io 池的空闲缓存 worker（栈在 <code>DelayedWorkQueue.take()</code>），不持有任何订阅。<code>.timeout()</code> 顶多让 worker 早 15s 释放（HTTP 本身就有 30s 超时），但 worker 还是回热缓存，复用模式不变，池不会因此收缩；<code>Disposable</code> 对已经完成的订阅是 no-op。</li>
+<li>另外见《Android RxLifecycle 运行期清理修复方案》，把高频的 <code>postTrafficInfo</code> 塞进一个永不 clear 的 CompositeDisposable，反而会加速小对象累积。</li>
+</ol>
+<h3 id="5-3-评估后接受：34-个-RxJava-io-线程"><a href="#5-3-评估后接受：34-个-RxJava-io-线程" class="headerlink" title="5.3 评估后接受：34 个 RxJava io 线程"></a>5.3 评估后接受：34 个 RxJava io 线程</h3><p>§4.2 抓栈确认是 io 池空闲缓存 worker，RxJava 正常行为，~1.9MB，不是泄漏。persistent 服务可以接受，没必要去优化一个本来就不是问题的地方。</p>
+<hr>
+<h2 id="6-附带发现：onTerminate-死清理链（已修复）"><a href="#6-附带发现：onTerminate-死清理链（已修复）" class="headerlink" title="6. 附带发现：onTerminate 死清理链（已修复）"></a>6. 附带发现：onTerminate 死清理链（已修复）</h2><p><code>BaseUpdateManager.mRxLifecycle</code>（里面有 <code>CompositeDisposable</code>）的清理路径 <code>unSubscribe() → unBindToCycle() → clear()</code>，只被 <code>UpdateFactory.stop()</code> 调用，而 <code>UpdateFactory.stop()</code> 全工程只有 <code>OTAApplication.onTerminate()</code> 这一个调用者：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">OTAApplication.onTerminate()  ← Android 文档：真机永不触发</span><br><span class="line">   └─ UpdateFactory.stop()</span><br><span class="line">        └─ *.unSubscribe()</span><br><span class="line">             └─ mRxLifecycle.unBindToCycle() → CompositeDisposable.clear()  ← 运行期永不执行</span><br></pre></td></tr></table></figure>
+
+<p>而 <code>mRxLifecycle</code> 确实在用，下面 3 处通过 <code>.compose(applyBindingWithThreadChange())</code> 把 Disposable <code>add</code> 进集合：</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>场景</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>BaseUpdateManager.java:333</code></td>
+<td><code>processHaveNewUpdate</code>（MD5 校验是否已下载）</td>
+<td>注释写”耗时 20–60s”（<code>:326</code>）</td>
+</tr>
+<tr>
+<td><code>BaseUpdateManager.java:421</code></td>
+<td>下载完成路径（filter 文件校验）</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>AppUpdateManager.kt:108</code></td>
+<td><code>processNewAppUpdate</code>（校验 app_update.json）</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<p><code>CompositeDisposable</code> 不会自动移除已完成的 Disposable（只在 <code>clear()</code>&#x2F;<code>dispose()</code> 时清），而 <code>clear()</code> 永远不触发，所以这 3 处的 Disposable 包装 + 闭包在进程生命周期内只增不减。</p>
+<p>实际影响有多大：这 3 处都是终止型 Observable（文件&#x2F;MD5 校验），完成时 io worker 已经释放了（不是那 34 个 io 线程的来源），累积下来的只是 Disposable 包装 + 闭包，而闭包引用的长生命周期对象本来就一直存活。按 checkUpdate 的频率，54h 大概累积几十到几百 KB，进程死了才回收。慢、量小、无界，不是危机，但属于”名义上有清理、实际上永远不清理”的设计漏洞。</p>
+<p>处置（已落地）：改成「订阅终止时自移除（auto-remove on terminate）」，只动 <code>RxLifecycle</code> 两个 transformer，让已完成的 Disposable 完成即移除、绝不动在途订阅，运行期即时生效。批量 <code>clear()</code> on 事件因为全量销毁语义会误伤在途订阅，只作可选兜底。详细方案见 <code>doc/OTA 应用_RxLifecycle运行期清理修复方案.md</code>。</p>
+<hr>
+<h2 id="7-结论"><a href="#7-结论" class="headerlink" title="7. 结论"></a>7. 结论</h2><ol>
+<li>应用端内存是健康的。<code>com.example.ota</code> 进程精瘦（PSS 41MB &#x2F; Private_Dirty 21MB &#x2F; ashmem 390KB &#x2F; Java 堆 3.7MB），RSS 193MB 那个数是共享代码页的假象，不是能优化的部分。没有内存危机。</li>
+<li>那 34 个 RxJava io 线程，<code>SIGQUIT</code> 抓栈确认是 <code>Schedulers.io()</code> 池的空闲缓存 worker（<code>DelayedWorkQueue.take()</code>），是 RxJava 正常行为，不是泄漏。之前”held subscription &#x2F; 加 timeout 释放”的判断被栈帧推翻了，方案弃用。</li>
+<li>落地的优化是修了 <code>EchoPenService</code> 委托协程 scope 永不 cancel 的问题（<code>onDestroy</code> 里加 <code>cancel(&quot;onDestroy&quot;)</code>），消除了”服务停、进程还活”时协程和 aliveJob 残留的 hygiene 缺陷。</li>
+<li>按严重程度分一下：真问题 2 项已修（EchoPenService scope、onTerminate 死清理链，均已落地）；code-hygiene（UpgradeDialogStarter 等，评估后暂未改）；预期行为（34 个 io 线程，接受）；不可控（共享系统代码、第三方 SDK 内部 io）。</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io">BravestSnail</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://bravestsnail.github.io/2026/07/14/posts/Android%20%E5%BA%94%E7%94%A8%E5%86%85%E5%AD%98%E6%80%A7%E8%83%BD%E7%9B%91%E6%8E%A7%E4%B8%8E%E4%BC%98%E5%8C%96%E5%AE%9E%E6%88%98/">https://bravestsnail.github.io/2026/07/14/posts/Android%20%E5%BA%94%E7%94%A8%E5%86%85%E5%AD%98%E6%80%A7%E8%83%BD%E7%9B%91%E6%8E%A7%E4%B8%8E%E4%BC%98%E5%8C%96%E5%AE%9E%E6%88%98/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://bravestsnail.github.io" target="_blank">BravestSnail's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化</a><a class="post-meta__tags" href="/tags/%E5%86%85%E5%AD%98/">内存</a></div><div class="post-share"><div class="social-share" data-image="/images/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2026/07/14/posts/Android%20RxLifecycle%20%E8%BF%90%E8%A1%8C%E6%9C%9F%E6%B8%85%E7%90%86%E4%BF%AE%E5%A4%8D%E6%96%B9%E6%A1%88/" title="Android RxLifecycle 运行期清理修复方案"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Android RxLifecycle 运行期清理修复方案</div></div><div class="info-2"><div class="info-item-1"> 配套文档：《Android 应用内存性能监控与优化实战》（附带发现：onTerminate 死清理链）。状态：已落地（改 RxLifecycle.java 两个 transformer，调用点不动）。  1. 问题内存优化分析里发现 BaseUpdateManager.mRxLifecycle（含 CompositeDisposable）的清理链在运行期根本不会生效： 12345OTAApplication.onTerminate()        ← Android 文档：真机永不触发   └─ UpdateFactory.stop()           ← 唯一调用者（全工程只此一处）        └─ *.unSubscribe()             └─ mRxLifecycle.unBindToCycle()                  └─ CompositeDisposable.clear()   ← 运行期永不执行  OTA 应用 是开机即起、永不主动终止的 persistent 应用，Application.onTerminate() 在真机上...</div></div></div></a><a class="pagination-related" href="/2026/04/01/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/HOME%20%E9%94%AE%E6%94%B6%E8%B5%B7%E7%BD%AE%E9%A1%B6%E7%AA%97%E5%8F%A3%E6%AE%8B%E7%95%99%E9%98%B4%E5%BD%B1%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/" title="HOME 键收起置顶窗口残留阴影问题分析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">HOME 键收起置顶窗口残留阴影问题分析</div></div><div class="info-2"><div class="info-item-1">背景现象是：当系统中同时存在一个 fullscreen task 和一个 freeform alwaysOnTop task 时，按下 Home 后，fullscreen task 会正常收起，但 freeform task 没有完整收起，屏幕残留阴影 &#x2F; caption bar &#x2F; decor；而仅存在 freeform alwaysOnTop task 时，按 Home 又可以正常收起。 这说明问题并不是 freeform alwaysOnTop 本身无法收起，而是只在多候选 task 共存时出现异常。 排查过程这次分析中，先后验证过几类可能方案：  Launcher &#x2F; Quickstep 动画问题结论：不是根因。 Launcher3 只是消费 TransitionInfo 中已有的 changes；如果 freeform task 根本没进入这轮 transition，Launcher 不会主动补处理。 ATMS &#x2F; WM Shell &#x2F; Transition 收集问题一度怀疑 Home 路径只把 fullscreen t...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/07/17/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E5%85%A8%E5%B1%8F%20Activity%20%E7%AA%97%E5%8F%A3%E5%8C%96%E6%8E%A2%E7%B4%A2%EF%BC%9A%E5%8F%AF%E8%A1%8C%E6%80%A7%E4%B8%8E%E8%BE%B9%E7%95%8C/" title="全屏 Activity 窗口化探索：可行性与边界"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-17</div><div class="info-item-2">全屏 Activity 窗口化探索：可行性与边界</div></div><div class="info-2"><div class="info-item-1"> 💡 **一句话结论：**把一个全屏 Activity 改造成”可调尺寸、可拖拽”的浮窗，完全可行；但想让它”点窗口外面能感知到（ACTION_OUTSIDE）”，在 Activity 自身上 做不到，只能用独立的 WindowManager 叠加层。  一、背景与目标我们手上有一批原本全屏运行的 Activity，希望在不改动业务逻辑的前提下，把它们变成可自由调节尺寸、可拖拽移动的浮动窗口。本文记录从”能不能做”到”边界在哪”的完整探索链路，并给出每一步的实测证据。 探索载体是一个独立的 demo Activity（FloatingWindowActivity），用 windowIsFloating=true 主题承载，逐项验证尺寸 &#x2F; 位置 &#x2F; 触摸 &#x2F; 外部点击等能力。 二、结论速览：能做 vs 不能做   能力 Activity 浮窗 WindowManager 叠加层    任意尺寸（含 1×1 隐形宿主） ✅ 可行 ✅ 可行   gravity &#x2F; x &#x2F; y 定位、改 attributes 实时生效 ✅ 可行 ✅ ...</div></div></div></a><a class="pagination-related" href="/2026/04/01/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/HOME%20%E9%94%AE%E6%94%B6%E8%B5%B7%E7%BD%AE%E9%A1%B6%E7%AA%97%E5%8F%A3%E6%AE%8B%E7%95%99%E9%98%B4%E5%BD%B1%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/" title="HOME 键收起置顶窗口残留阴影问题分析"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-01</div><div class="info-item-2">HOME 键收起置顶窗口残留阴影问题分析</div></div><div class="info-2"><div class="info-item-1">背景现象是：当系统中同时存在一个 fullscreen task 和一个 freeform alwaysOnTop task 时，按下 Home 后，fullscreen task 会正常收起，但 freeform task 没有完整收起，屏幕残留阴影 &#x2F; caption bar &#x2F; decor；而仅存在 freeform alwaysOnTop task 时，按 Home 又可以正常收起。 这说明问题并不是 freeform alwaysOnTop 本身无法收起，而是只在多候选 task 共存时出现异常。 排查过程这次分析中，先后验证过几类可能方案：  Launcher &#x2F; Quickstep 动画问题结论：不是根因。 Launcher3 只是消费 TransitionInfo 中已有的 changes；如果 freeform task 根本没进入这轮 transition，Launcher 不会主动补处理。 ATMS &#x2F; WM Shell &#x2F; Transition 收集问题一度怀疑 Home 路径只把 fullscreen t...</div></div></div></a><a class="pagination-related" href="/2026/12/16/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/%E4%B8%8D%E6%8E%A5%20eDP%20%E5%B1%8F%E5%AF%BC%E8%87%B4%20HWC%20%E5%B4%A9%E6%BA%83%E4%B8%8E%20SurfaceFlinger%20%E9%87%8D%E5%90%AF%E7%9A%84%E5%85%8D%E7%BC%96%E8%AF%91%E8%A7%A3%E5%86%B3%E6%96%B9%E6%A1%88/" title="不接 eDP 屏导致 HWC 崩溃与 SurfaceFlinger 重启的免编译解决方案"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-16</div><div class="info-item-2">不接 eDP 屏导致 HWC 崩溃与 SurfaceFlinger 重启的免编译解决方案</div></div><div class="info-2"><div class="info-item-1">适用平台：MTK 平台（Android 17 userdebug，Kernel 6.1）   1. 问题现象与根因MTK 平台 主板在不接内部 eDP 屏（headless 调试或仅接外接 DP 屏）开机时，/sys/class/drm/card0-eDP-1/status 检测为 disconnected，且 modes 为空。Android 启动显示栈时，vendor.hwcomposer-3-2 为主屏（display 0 &#x2F; CRTC 79）分配 dumb buffer 时拿到 wxh=0x0 导致 EINVAL 崩溃，进而触发 SurfaceFlinger 因 Initial display configuration failed: HWC did not hotplug 反复重启，系统无法进入桌面。 1234E hwcomposer: [DRMDEV] allocateBuffer: failed to create dumb buffer: Invalid argument (wxh=0x0 bpp=8)W hwcomposer: [DRMDEV] fa...</div></div></div></a><a class="pagination-related" href="/2022/04/20/posts/%E8%87%AA%E5%AE%9A%E4%B9%89%E5%8F%AF%E4%BB%A5%E5%B5%8C%E5%A5%97%E6%BB%91%E5%8A%A8%E7%9A%84ListView/" title="自定义可以嵌套滑动的ListView"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2022-04-20</div><div class="info-item-2">自定义可以嵌套滑动的ListView</div></div><div class="info-2"><div class="info-item-1">继承ViewGroupListView需要往里面添加子View，因此需要继承ViewGroup 12345class MyListView @JvmOverloads constructor(    context:Context,    attrs: AttributeSet? = null,    defStyleAttr: Int = 0):ViewGroup(context, attrs, defStyleAttr) kotlin的函数默认值虽然可以做到函数重载的效果，但是要兼容java的函数重载还是需要一个@JvmOverload注解。 重写OnMeasure方法这次我们只需要简单调用一下measureChildren想详细了解一下的可以，按住Ctrl+单击方法，可以进入方法内部，查看它的实现。 12345678910override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) &#123;    super.onMeasure(widthMeasureSpec, heightMeasureS...</div></div></div></a><a class="pagination-related" href="/2025/07/19/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E9%97%AE%E9%A2%98%E5%88%86%E6%9E%90/%E5%A4%9A%E7%AA%97%E5%8F%A3%E4%B8%8B%20GMS%20%E5%BA%94%E7%94%A8%E5%85%B3%E9%97%AD%E5%BC%82%E5%B8%B8%E9%97%AE%E9%A2%98%E8%A7%A3%E5%86%B3%E8%BF%87%E7%A8%8B%E6%80%BB%E7%BB%93/" title="多窗口下 GMS 应用关闭异常问题解决过程总结"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-19</div><div class="info-item-2">多窗口下 GMS 应用关闭异常问题解决过程总结</div></div><div class="info-2"><div class="info-item-1">问题描述Jira工单： SYSTEMOS-194629标题： 【Optoma_box_edla_sa12_多窗口】多窗口下，某些gms谷歌应用点击关闭异常状态： 已解决优先级： 中   问题现象 在多窗口模式下，某些谷歌应用（如Safety、Calendar、Drive、Google TV、Keep Notes等）点击关闭按钮时异常 需要点击多次才能关闭应用 关闭操作有明显的延迟  操作步骤 系统开启多窗口模式 打开某些谷歌应用（如：safety，calendar，drive，google tv，keep notes） 尝试关闭谷歌应用  实际结果 点击关闭貌似无效，需要点击多次  期望结果 正常关闭应用  原始Jira分析过程第一步：系统事件日志分析查看系统事件日志发现，从AMS完成销毁Activity到WMS销毁Task之间有4s的间隔。  第二步：日志打印对比分析添加日志打印对比： 正常快速关闭的应用：异常的GMS应用： 日志可以发现异常的GMS应用没有立即关闭的原因是在执行动画，可能是应用退出动画。 第三步：断点调试分析断点调试发现： Safety关闭时有两个Activi...</div></div></div></a><a class="pagination-related" href="/2025/12/03/note/Android/Framework/Framework%E5%88%9D%E8%AF%86/Window/%E5%90%AF%E7%94%A8%20Multi-Window%20%E5%92%8C%20Freeform%20%E6%94%AF%E6%8C%81%E8%AF%B4%E6%98%8E/" title="启用 Multi-Window 和 Freeform 支持说明"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-12-03</div><div class="info-item-2">启用 Multi-Window 和 Freeform 支持说明</div></div><div class="info-2"><div class="info-item-1">概述Android 系统支持多种多窗口模式：  Multi-Window（多窗口）：基础的多窗口支持 Freeform（自由窗口）：可自由移动和调整大小的窗口模式 Split-Screen（分屏）：分屏多窗口模式 Picture-in-Picture（画中画）：画中画模式  启用方法方法1：通过系统配置文件（推荐用于生产环境）1.1 启用 Multi-Window 支持编辑配置文件：frameworks/base/core/res/res/values/config.xml 123456&lt;!-- True if the device supports at least one form of multi-window.     E.g. freeform, split-screen, picture-in-picture. --&gt;&lt;bool name=&quot;config_supportsMultiWindow&quot;&gt;true&lt;/bool&gt;&lt;!-- True if the device supports split screen...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">BravestSnail</div><div class="author-info-description">Android 系统 · AOSP · AI 实践</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">110</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">46</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">30</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/BravestSnail"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">记录 Android Framework、AOSP 与 AI 工程实践。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E5%88%86%E6%9E%90%E7%9B%AE%E6%A0%87"><span class="toc-number">1.</span> <span class="toc-text">1. 分析目标</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E7%94%A8%E5%88%B0%E7%9A%84%E5%B7%A5%E5%85%B7"><span class="toc-number">2.</span> <span class="toc-text">2. 用到的工具</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E5%AE%8F%E8%A7%82%E7%94%BB%E5%83%8F%EF%BC%9A%E8%BF%9B%E7%A8%8B%E5%85%B6%E5%AE%9E%E6%8C%BA%E7%B2%BE%E7%98%A6"><span class="toc-number">3.</span> <span class="toc-text">3. 宏观画像：进程其实挺精瘦</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-dumpsys-meminfo"><span class="toc-number">3.1.</span> <span class="toc-text">3.1 dumpsys meminfo</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-proc-pid-smaps-rollup%EF%BC%88%E6%9C%80%E5%85%B3%E9%94%AE%E7%9A%84%E4%B8%80%E7%BB%84%E6%95%B0%EF%BC%89"><span class="toc-number">3.2.</span> <span class="toc-text">3.2 &#x2F;proc&#x2F;pid&#x2F;smaps_rollup（最关键的一组数）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-%E7%BA%BF%E7%A8%8B%E7%BA%A7%E5%AE%9A%E4%BD%8D"><span class="toc-number">4.</span> <span class="toc-text">4. 线程级定位</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%B8%80%E4%B8%AA%E6%98%BE%E7%9C%BC%E7%82%B9%EF%BC%9A34-%E4%B8%AA-RxJava-io-%E7%BA%BF%E7%A8%8B%E7%A9%BA%E6%8C%82"><span class="toc-number">4.1.</span> <span class="toc-text">4.1 一个显眼点：34 个 RxJava io 线程空挂</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E8%AF%8A%E6%96%AD%E8%BF%87%E7%A8%8B%EF%BC%88%E8%BF%99%E9%87%8C%E8%B5%B0%E8%BF%87%E4%B8%80%E6%AC%A1%E5%BC%AF%E8%B7%AF%EF%BC%89"><span class="toc-number">4.2.</span> <span class="toc-text">4.2 诊断过程（这里走过一次弯路）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E4%BB%A3%E7%A0%81%E9%9D%99%E6%80%81%E5%AE%A1%E6%9F%A5"><span class="toc-number">4.3.</span> <span class="toc-text">4.3 代码静态审查</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-%E4%BC%98%E5%8C%96%E6%8E%AA%E6%96%BD"><span class="toc-number">5.</span> <span class="toc-text">5. 优化措施</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E5%B7%B2%E8%90%BD%E5%9C%B0%EF%BC%9AEchoPenService-%E5%8D%8F%E7%A8%8B-scope-cancel"><span class="toc-number">5.1.</span> <span class="toc-text">5.1 已落地：EchoPenService 协程 scope cancel</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E8%AF%84%E4%BC%B0%E5%90%8E%E6%94%BE%E5%BC%83%EF%BC%9ApostXxxInfo-timeout-Disposable"><span class="toc-number">5.2.</span> <span class="toc-text">5.2 评估后放弃：postXxxInfo timeout + Disposable</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E8%AF%84%E4%BC%B0%E5%90%8E%E6%8E%A5%E5%8F%97%EF%BC%9A34-%E4%B8%AA-RxJava-io-%E7%BA%BF%E7%A8%8B"><span class="toc-number">5.3.</span> <span class="toc-text">5.3 评估后接受：34 个 RxJava io 线程</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-%E9%99%84%E5%B8%A6%E5%8F%91%E7%8E%B0%EF%BC%9AonTerminate-%E6%AD%BB%E6%B8%85%E7%90%86%E9%93%BE%EF%BC%88%E5%B7%B2%E4%BF%AE%E5%A4%8D%EF%BC%89"><span class="toc-number">6.</span> <span class="toc-text">6. 附带发现：onTerminate 死清理链（已修复）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#7-%E7%BB%93%E8%AE%BA"><span class="toc-number">7.</span> <span class="toc-text">7. 结论</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/24/note/Android/Framework/Android%20%E5%9B%BE%E5%BD%A2%E5%AD%A6/Android%20%E6%B8%B2%E6%9F%93%E4%B8%BB%E9%93%BE%E8%B7%AF/" title="Android 渲染主链路">Android 渲染主链路</a><time datetime="2026-12-24T07:24:41.039Z" title="发表于 2026-12-24 15:24:41">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/AI/%E6%8A%8A%20Google%20AI%20Pro%20%E7%9A%84%20Colab%20%E7%A7%AF%E5%88%86%E7%94%A8%E8%B5%B7%E6%9D%A5%EF%BC%9AMiniMax%20H3%20%E8%A7%86%E9%A2%91%20MCP%20%E6%90%AD%E5%BB%BA%E5%A4%8D%E7%9B%98/" title="把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘">把 Google AI Pro 的 Colab 积分用起来：MiniMax H3 视频 MCP 搭建复盘</a><time datetime="2026-12-21T04:00:00.000Z" title="发表于 2026-12-21 12:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/21/note/Android/Framework/Selinux/AOSP%20SELinux%20%E7%AD%96%E7%95%A5%E7%9B%AE%E5%BD%95%E5%8F%98%E9%87%8F%E8%AF%A6%E8%A7%A3%EF%BC%9A%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E5%88%B0%E5%9B%BA%E4%BB%B6%E4%BA%A7%E7%89%A9/" title="AOSP SELinux 策略目录变量详解：从源文件到固件产物">AOSP SELinux 策略目录变量详解：从源文件到固件产物</a><time datetime="2026-12-21T03:10:25.000Z" title="发表于 2026-12-21 11:10:25">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/Android/Framework/AOSP%20%E5%BC%80%E5%90%AF%20AVF%20%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%8E%20Linux%20Terminal%20%E8%83%BD%E5%8A%9B%E5%AE%9E%E8%B7%B5%E6%80%BB%E7%BB%93/" title="AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结">AOSP 开启 AVF 虚拟机与 Linux Terminal 能力实践总结</a><time datetime="2026-12-16T06:57:01.000Z" title="发表于 2026-12-16 14:57:01">2026-12-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/16/note/AI/RK3576%EF%BC%88Android%2016%EF%BC%89%E7%AB%AF%E4%BE%A7%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%E4%B8%8E%E8%90%BD%E5%9C%B0%E9%80%89%E5%9E%8B%E6%80%BB%E7%BB%93/" title="RK3576（Android 16）端侧大模型实测与落地选型总结">RK3576（Android 16）端侧大模型实测与落地选型总结</a><time datetime="2026-12-16T04:00:00.000Z" title="发表于 2026-12-16 12:00:00">2026-12-16</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2019 - 2026 By BravestSnail</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.outerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        if (typeof svg === 'string') {
+          openSvgInNewTab({ source: svg, initViewBox })
+          return
+        }
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+
+    // Avoid binding multiple times on themeChange/pjax
+    if (wrap.__mermaidGestureBound) return
+    wrap.__mermaidGestureBound = true
+
+    // Helper: map client (viewport) coordinate -> viewBox coordinate
+    const clientToViewBox = (clientX, clientY) => {
+      const rect = svg.getBoundingClientRect()
+      const vb = wrap.__mermaidCurViewBox || getSvgViewBox(svg)
+      const x = vb[0] + (clientX - rect.left) * (vb[2] / rect.width)
+      const y = vb[1] + (clientY - rect.top) * (vb[3] / rect.height)
+      return { x, y, rect, vb }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      startCenter: null
+    }
+
+    const clampVb = vb => {
+      const init = wrap.__mermaidInitViewBox || vb
+      const minW = init[2] * 0.1
+      const maxW = init[2] * 10
+      const minH = init[3] * 0.1
+      const maxH = init[3] * 10
+      vb[2] = clamp(vb[2], minW, maxW)
+      vb[3] = clamp(vb[3], minH, maxH)
+      return vb
+    }
+
+    const setCurVb = vb => {
+      vb = clampVb(vb)
+      wrap.__mermaidCurViewBox = vb
+      setSvgViewBox(svg, vb)
+    }
+
+    const onPointerDown = e => {
+      // Allow only primary button for mouse
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (state.pointers.size === 1) {
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        state.startCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      // Pan with 1 pointer
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = [...state.pointers.values()][0]
+        const prev = { x: e.clientX - e.movementX, y: e.clientY - e.movementY }
+        // movementX/Y unreliable on touch, compute from stored last position
+        const last = wrap.__mermaidLastSinglePointer || p
+        const dxClient = p.x - last.x
+        const dyClient = p.y - last.y
+        wrap.__mermaidLastSinglePointer = p
+
+        const { rect } = clientToViewBox(p.x, p.y)
+        const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+        const dx = dxClient * (vb[2] / rect.width)
+        const dy = dyClient * (vb[3] / rect.height)
+        setCurVb([vb[0] - dx, vb[1] - dy, vb[2], vb[3]])
+        return
+      }
+
+      // Pinch zoom with 2 pointers
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist // dist bigger => zoom in (viewBox smaller)
+
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const centerClient = { x: cx, y: cy }
+
+        const pxy = clientToViewBox(centerClient.x, centerClient.y)
+        const cpx = pxy.x
+        const cpy = pxy.y
+
+        const vb = zoomAtPoint(state.startVb, factor, cpx, cpy)
+        setCurVb(vb)
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+        state.startCenter = null
+        wrap.__mermaidLastSinglePointer = null
+      } else if (state.pointers.size === 1) {
+        // reset single pointer baseline to avoid jump
+        wrap.__mermaidLastSinglePointer = [...state.pointers.values()][0]
+      }
+    }
+
+    // Wheel zoom (mouse/trackpad)
+    const onWheel = e => {
+      // ctrlKey on mac trackpad pinch; we treat both as zoom
+      e.preventDefault()
+      const delta = e.deltaY
+      const zoomFactor = delta > 0 ? 1.1 : 0.9
+      const { x, y } = clientToViewBox(e.clientX, e.clientY)
+      const vb = (wrap.__mermaidCurViewBox || getSvgViewBox(svg)).slice()
+      setCurVb(zoomAtPoint(vb, zoomFactor, x, y))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (!init) return
+      wrap.__mermaidCurViewBox = init.slice()
+      setSvgViewBox(svg, init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown)
+    svg.addEventListener('pointermove', onPointerMove)
+    svg.addEventListener('pointerup', onPointerUpOrCancel)
+    svg.addEventListener('pointercancel', onPointerUpOrCancel)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    svg.addEventListener('dblclick', onDblClick)
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+
+      // Clear old render (themeChange/pjax will rerun)
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      item.__mermaidGestureBound = false
+
+      const config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('/js/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script async data-pjax src="//cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js"></script></div><script id="ts-nav-script">
+(() => {
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const toggle = document.getElementById('ts-nav-theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(isDark));
+      toggle.title = isDark ? '切换为日间模式' : '切换为夜间模式';
+    }
+  };
+  const toggleTheme = () => {
+    const btn = document.getElementById('darkmode');
+    if (btn) {
+      btn.click();
+    } else if (window.btf && window.btf.activateDarkMode && window.btf.activateLightMode) {
+      const nextIsDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      nextIsDark ? window.btf.activateDarkMode() : window.btf.activateLightMode();
+      if (window.btf.saveToLocal) {
+        window.btf.saveToLocal.set('theme', nextIsDark ? 'dark' : 'light', 2);
+      }
+    } else {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+    }
+    setTimeout(syncThemeUI, 50);
+  };
+  const toggle = document.getElementById('ts-nav-theme-toggle');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', toggleTheme);
+  }
+  const brand = document.querySelector('#nav .site-name');
+  if (brand && !brand.dataset.dotted) {
+    brand.dataset.dotted = '1';
+    brand.innerHTML = brand.textContent.replace(/\.$/, '') + '<span class="ts-coral-dot">.</span>';
+  }
+  const observer = new MutationObserver(syncThemeUI);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  syncThemeUI();
+})();
+</script></body></html>

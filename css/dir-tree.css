@@ -1,0 +1,229 @@
+.dir-tree-wrapper {
+  margin-top: 8px;
+  font-size: 0.95rem;
+}
+
+.dir-tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: rgba(73, 177, 245, 0.08);
+  border: 1px solid rgba(73, 177, 245, 0.22);
+}
+
+.dir-tree-total {
+  font-weight: 600;
+  color: var(--font-color, #4c4948);
+}
+
+.dir-tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dir-tree-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #49b1f5;
+  background: var(--card-bg, #fff);
+  border: 1px solid rgba(73, 177, 245, 0.35);
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none !important;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.dir-tree-btn:hover {
+  background: #49b1f5;
+  color: #fff !important;
+  border-color: #49b1f5;
+}
+
+.dir-tree-root {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dir-tree-folder {
+  border-radius: 6px;
+}
+
+.dir-tree-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background 0.15s ease;
+}
+
+.dir-tree-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dir-tree-summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 14px;
+  margin-right: 2px;
+  font-size: 0.85rem;
+  color: #858585;
+  transition: transform 0.15s ease;
+  flex-shrink: 0;
+}
+
+.dir-tree-folder[open] > .dir-tree-summary::before {
+  transform: rotate(90deg);
+}
+
+.dir-tree-summary:hover {
+  background: rgba(73, 177, 245, 0.1);
+}
+
+.dir-tree-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dir-tree-icon-folder {
+  color: #e6a23c;
+  flex-shrink: 0;
+}
+
+.dir-tree-icon-file {
+  color: #49b1f5;
+  margin-left: 16px;
+  flex-shrink: 0;
+}
+
+.dir-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.dir-tree-file .dir-tree-name {
+  font-weight: 400;
+}
+
+.dir-tree-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dir-tree-count {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 7px;
+  font-size: 0.76rem;
+  text-align: center;
+  color: #49b1f5;
+  background: rgba(73, 177, 245, 0.12);
+  border-radius: 999px;
+}
+
+.dir-tree-cat-link {
+  color: #858585;
+  font-size: 0.78rem;
+  padding: 2px 4px;
+  border-radius: 4px;
+  text-decoration: none !important;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.dir-tree-cat-link:hover {
+  color: #49b1f5;
+  background: rgba(73, 177, 245, 0.14);
+}
+
+.dir-tree-children {
+  margin-left: 18px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(133, 133, 133, 0.25);
+}
+
+.dir-tree-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--font-color, #4c4948) !important;
+  text-decoration: none !important;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.dir-tree-file:hover {
+  background: rgba(73, 177, 245, 0.1);
+  color: #49b1f5 !important;
+}
+
+.dir-tree-date {
+  font-size: 0.78rem;
+  color: #858585;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.dir-tree-empty {
+  padding: 24px;
+  text-align: center;
+  color: #858585;
+}
+
+/* 深色模式适配 */
+[data-theme='dark'] .dir-tree-toolbar {
+  background: rgba(73, 177, 245, 0.12);
+  border-color: rgba(73, 177, 245, 0.28);
+}
+
+[data-theme='dark'] .dir-tree-total,
+[data-theme='dark'] .dir-tree-file {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+[data-theme='dark'] .dir-tree-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(73, 177, 245, 0.4);
+}
+
+[data-theme='dark'] .dir-tree-children {
+  border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+[data-theme='dark'] .dir-tree-summary:hover,
+[data-theme='dark'] .dir-tree-file:hover {
+  background: rgba(73, 177, 245, 0.16);
+}
+
+@media (max-width: 600px) {
+  .dir-tree-date {
+    display: none;
+  }
+
+  .dir-tree-children {
+    margin-left: 10px;
+    padding-left: 8px;
+  }
+}
